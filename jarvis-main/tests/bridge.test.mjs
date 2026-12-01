@@ -151,6 +151,27 @@ test('interruption releases the turn while already-started work is tracked to co
   assert.equal(await work, 'finished')
 })
 
+test('bridge reports readiness only after binding its port', { timeout: 5000 }, async (t) => {
+  const occupied = netServer()
+  occupied.listen(0, '127.0.0.1')
+  t.after(() => new Promise((resolve) => occupied.close(resolve)))
+  await once(occupied, 'listening')
+  const child = spawn(process.execPath, ['bridge/server.mjs'], {
+    cwd: new URL('../', import.meta.url),
+    env: { ...process.env, SYSTEMAI_BRIDGE_PORT: String(occupied.address().port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(() => child.kill())
+  let stdout = '', stderr = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk })
+  child.stderr.on('data', (chunk) => { stderr += chunk })
+
+  const [code] = await once(child, 'close')
+  assert.notEqual(code, 0)
+  assert.match(stderr, /EADDRINUSE/)
+  assert.doesNotMatch(stdout, /bridge listening/)
+})
+
 test('bridge streams a function loop and proxies STT/TTS only for connected sessions', async (t) => {
   let round = 0
   let connectorCalls = 0

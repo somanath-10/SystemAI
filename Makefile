@@ -10,6 +10,7 @@ check: compile test bridge-test ui-build security-kernel-test acceptance
 
 bridge-test:
 	cd jarvis-main && npm run lint
+	cd jarvis-main && npm run typecheck
 	cd jarvis-main && npm test
 
 dev:

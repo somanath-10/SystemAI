@@ -616,9 +616,9 @@ const wss = new WebSocketServer({
     done(true)
   },
 })
-server.listen(PORT, '127.0.0.1')
-
-console.log(`[jarvis] bridge listening on ws://localhost:${PORT}`)
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`[jarvis] bridge listening on ws://127.0.0.1:${PORT}`)
+})
 console.log(
   `[jarvis] speech via configured backend, with browser/Kokoro fallback`,
 )
