@@ -81,14 +81,26 @@ class CuaCLIClient:
             return DesktopDriverStatus(configured=True, available=False, backend="cua-cli", details={"reason": "binary_not_found"})
 
         version_out, version_code, version_err = await self._run([executable, "--version"], raise_timeout=False)
-        status_out, status_code, status_err = await self._run([executable, "status"], raise_timeout=False)
+        status_argv = [executable, "status"]
+        if self.config.socket_path:
+            status_argv.extend(["--socket", self.config.socket_path])
+        status_out, status_code, status_err = await self._run(status_argv, raise_timeout=False)
         permissions: DesktopPermissionStatus | None = None
-        perm_out, perm_code, _ = await self._run(
-            [executable, "permissions", "status", "--json"],
-            raise_timeout=False,
-        )
-        if perm_code == 0:
-            raw = _parse_json_output(perm_out)
+        raw = None
+        if self.config.socket_path:
+            if status_code == 0:
+                try:
+                    raw = await self.call_tool("check_permissions", {})
+                except CuaDriverError:
+                    pass
+        else:
+            perm_out, perm_code, _ = await self._run(
+                [executable, "permissions", "status", "--json"],
+                raise_timeout=False,
+            )
+            if perm_code == 0:
+                raw = _parse_json_output(perm_out)
+        if raw:
             permissions = DesktopPermissionStatus(
                 accessibility=raw.get("accessibility"),
                 screen_recording=raw.get("screen_recording") if "screen_recording" in raw else raw.get("screenRecording"),

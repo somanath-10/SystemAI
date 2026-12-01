@@ -111,7 +111,7 @@ class CuaDesktopExecutor(Executor):
             if bundle_id:
                 args["bundle_id"] = bundle_id
             else:
-                args["application"] = app
+                args["name"] = app
             return "launch_app", args
 
         if cap == "window.list":
@@ -154,6 +154,13 @@ class CuaDesktopExecutor(Executor):
             await self._add_semantic_element(args, action)
             if "value" not in params:
                 raise ValueError("ui.set_value requires parameters.value")
+            window = args.pop("target")
+            if window.get("kind") != "window":
+                raise ValueError("ui.set_value requires an exact window")
+            args["pid"], args["window_id"] = window["pid"], window["window_id"]
+            args.pop("delivery_mode", None)
+            if "element_index" in args:
+                args["element_token"] = f"{args.pop('snapshot_id')}:{args.pop('element_index')}"
             args["value"] = params["value"]
             return "set_value", args
 
@@ -215,6 +222,7 @@ class CuaDesktopExecutor(Executor):
         args["window_id"] = window_id
         args.setdefault("include_accessibility_tree", True)
         args.setdefault("include_screenshot", True)
+        args.setdefault("tree_format", "both")
         args.setdefault("session", self.session)
         return args
 
@@ -232,6 +240,7 @@ class CuaDesktopExecutor(Executor):
             if k not in {
                 "element_token", "element_index", "snapshot_id", "x", "y",
                 "pid", "window_id", "value", "text", "keys",
+                "selector_max_elements", "allow_truncated_selector",
                 "from_x", "from_y", "to_x", "to_y", "direction",
             }
         }

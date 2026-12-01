@@ -143,6 +143,8 @@ make check  # also bridge/Chrome, UI build, Rust and acceptance checks
 
 The suite includes the original V0.x core tests plus tests for capability signing/replay, canonical risk, provenance approvals, event-chain integrity, resource leases, action journaling, sandbox behavior, diagnosis safety and a real local port-conflict repair workflow.
 
+The Docker sandbox workflow exercises network isolation, read-only workspace mounts, task environment variables and timeout cleanup on a hosted Ubuntu runner. Local `make check` runs the sandbox unit tests without a Docker daemon.
+
 ## Documentation map
 
 Start with:

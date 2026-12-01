@@ -4,35 +4,39 @@ This file is intentionally explicit so the codebase is not confused with the fin
 
 ## Rust kernel execution
 
-The production Rust Security Kernel source is included, but the build environment used to create this ZIP did not have a Rust/Cargo toolchain. The executable local tests therefore use the strict Python reference kernel. Production deployment must move the private signing authority into the Rust process and authenticated local IPC.
+The Rust Security Kernel builds and has its own tests. The app uses the Python reference kernel. Production integration still needs the Rust signing authority and authenticated local IPC.
 
 ## Desktop
 
-Existing V0.2 Cua/macOS code is retained but does not claim the new V3 security model has been validated against real Finder/TextEdit/Calculator/Chrome on a Mac in this environment.
+Application observation and Calculator launch have been verified with Cua Driver 0.70.2 through signed SystemAI tasks. Window inspection, clicks and value changes need a desktop session with Accessibility granted. Screen capture also needs Screen Recording.
 
 ## Browser
 
-Playwright scaffolding is retained. Dedicated SystemAI browser profile, Secret Broker/origin enforcement, helper sandbox and repair-on-drift are V2 work.
+Navigation, observation, click, fill, download and upload have passed with installed Chrome and a dedicated profile. Secret Broker integration and repair-on-drift remain open.
 
 ## Sandbox
 
-Sandbox command execution is argv-only and bounded. It requires an isolated Docker backend with networking disabled; unsupported profiles fail closed.
+Sandbox commands run in Docker with networking disabled. The executor fails closed when isolation is unavailable. Local diagnosis and the default test suite can run without Docker. The hosted sandbox workflow exercises actual container execution.
 
 ## Planner
 
 SystemAI uses the deterministic developer-diagnosis planner. A frontier structured planner adapter exists in earlier code but is not required for acceptance and was not live-API tested here.
 
-## Cost routing/local models
+## Local models and cloud calls
 
-The permanent local-first cost architecture is documented, but ModelRouter/local LLM/VLM and cost optimization are intentionally scheduled after baseline reliability measurement.
+Local inference and embeddings require a running Ollama instance with the configured models. Cloud provider integration is covered with mocked responses. Live calls require provider credentials and configured rates and task budgets.
 
 ## Skills
 
 Skill registry foundations from older code remain, but provenance-qualified/signed skill compilation is V3.
 
-## Monitoring/voice/multi-device
+## Monitoring, voice and multi-device
 
-Later versions.
+Process monitoring supports alerts. Voice requires live microphone and playback validation. Multi-device execution remains on the roadmap.
+
+## macOS distribution
+
+The ad-hoc signed app has been built, copied from a DMG and opened against the local API and bridge. Developer ID signing and notarization still require Apple credentials. The app bundle uses separately running local services.
 
 ## Cross-platform
 

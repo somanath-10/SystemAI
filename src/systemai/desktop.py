@@ -98,6 +98,7 @@ class DesktopControlService:
             "pid": pid,
             "window_id": _coerce_window_id(window_id),
             "include_screenshot": include_screenshot,
+            "tree_format": "both",
             "session": self.session,
         }
         if max_elements is not None:
@@ -175,7 +176,7 @@ def normalize_snapshot(
             continue
         elements.append(
             DesktopElement(
-                index=item.get("index", idx),
+                index=item.get("element_index", item.get("index", idx)),
                 element_token=item.get("element_token") or item.get("elementToken"),
                 role=item.get("role"),
                 label=item.get("label") or item.get("name") or item.get("title"),

@@ -31,11 +31,12 @@ class FakeCuaClient:
         if name == "list_windows":
             return {"windows": [{"pid": 42, "window_id": 7, "title": "Untitled", "on_screen": True}]}
         if name == "get_window_state":
+            assert arguments["tree_format"] == "both"
             return {
                 "snapshot_id": "s002",
                 "elements": [
                     {
-                        "index": 3,
+                        "element_index": 3,
                         "element_token": "s002:3",
                         "role": "AXTextArea",
                         "label": "Editor",
@@ -75,6 +76,7 @@ async def test_desktop_service_normalizes_apps_windows_and_snapshot():
     assert windows[0].window_id == "7"
     snap = await desktop.snapshot_window(pid=42, window_id="7", include_screenshot=False)
     assert snap.snapshot_id == "s002"
+    assert snap.elements[0].index == 3
     assert snap.elements[0].element_token == "s002:3"
     assert snap.elements[0].label == "Editor"
 
@@ -160,9 +162,29 @@ async def test_desktop_verifier_takes_fresh_snapshot_for_value_check():
         ],
     )
     result = await executor.execute(action)
+    assert client.calls[-1] == ("set_value", {
+        "pid": 42, "window_id": 7, "session": "systemai", "element_token": "s001:3", "value": "After",
+    })
     verification = await verifier.verify(action, result)
     assert verification.status.value == "passed"
     assert client.calls[-1][0] == "get_window_state"
+
+
+@pytest.mark.asyncio
+async def test_cua_resolves_value_selector_and_sends_only_driver_fields():
+    client = FakeCuaClient()
+    result = await CuaDesktopExecutor(client).execute(ActionIntent(
+        task_id="t1",
+        capability="ui.set_value",
+        target=ActionTarget(process_id=42, window_id="7", element_name="Editor"),
+        parameters={"value": "After", "selector_max_elements": 50, "allow_truncated_selector": False},
+        expected_result="Editor contains After",
+    ))
+    assert result.status.value == "completed"
+    assert client.calls[-2][1]["max_elements"] == 50
+    assert client.calls[-1] == ("set_value", {
+        "pid": 42, "window_id": 7, "session": "systemai", "element_token": "s002:3", "value": "After",
+    })
 
 
 @pytest.mark.asyncio
