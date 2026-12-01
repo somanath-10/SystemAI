@@ -31,9 +31,9 @@ first release flagship goal:
 
 ## V2 — Real macOS Desktop + Browser
 
-In progress: signed desktop observation/launch/click/set-value actions and isolated Playwright browser navigation/observation/click/fill/download/upload are implemented with allowlists, approval gates, durable task records, and fresh postcondition checks. Browser actions have passed an installed-Chrome local fixture and Command Center navigation. Native desktop real-app validation, Rust authority over authenticated IPC, and release packaging remain open.
+In progress. Signed desktop actions and isolated Playwright browser actions use allowlists, approvals, durable task records, and fresh postcondition checks. Browser actions have passed an installed-Chrome local fixture and Command Center navigation. Native desktop input validation and release packaging remain open.
 
-- Production Rust kernel integration over authenticated local IPC.
+- Authenticated Unix IPC and isolated Rust signing are implemented. Full Rust policy enforcement remains open.
 - Stable signed macOS application/driver identity.
 - Accessibility + Screen Recording onboarding.
 - Cua `ComputerExecutor` backend under SystemAI policy (implemented, native acceptance pending).

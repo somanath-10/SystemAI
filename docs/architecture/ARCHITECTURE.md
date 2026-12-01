@@ -132,6 +132,8 @@ The kernel—not the planner—derives:
 
 `security/signing.py`
 
+In Unix IPC mode the Rust signer keeps an ephemeral Ed25519 key in its own process and accepts typed issuance requests over an inherited socket pair. The Python kernel evaluates policy and approvals. Executors get the public key and independently verify the capability before dispatch.
+
 Ed25519 signed capability claims bind:
 
 - key ID;

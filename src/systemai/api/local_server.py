@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import secrets
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from itertools import islice
 from pathlib import Path
@@ -23,6 +24,7 @@ from systemai.intelligence import RoutingRequest
 from systemai.intelligence.ollama import LocalModelUnavailable
 from systemai.intelligence.openai_responses import OpenAIUnavailable
 from systemai.runtime import VERSION, build_runtime
+from systemai.security.isolated_signer import IsolatedCapabilitySigner
 from systemai.security.local_access import local_api_token
 
 
@@ -111,17 +113,24 @@ class SkillCandidateReviewRequest(BaseModel):
     decision: Literal["retain", "reject"]
 
 
-def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClient | None = None, settings: Settings | None = None) -> FastAPI:
+def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClient | None = None,
+               settings: Settings | None = None, unlink_socket: Callable[[], None] | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
             await runtime.start_monitoring()
             yield
         finally:
-            await runtime.stop_monitoring()
-            if runtime.browser:
-                await runtime.browser.close()
-            runtime.close()
+            try:
+                await runtime.stop_monitoring()
+                if runtime.browser:
+                    await runtime.browser.close()
+            finally:
+                try:
+                    if unlink_socket is not None:
+                        unlink_socket()
+                finally:
+                    runtime.close()
 
     app = FastAPI(title="SystemAI Local Control API", version=VERSION, lifespan=lifespan)
     local_ui_origins = {"http://localhost:5802", "http://127.0.0.1:5802", "tauri://localhost"}
@@ -140,7 +149,8 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
             origin = request.headers.get("origin")
             if origin and origin not in local_ui_origins:
                 return JSONResponse({"detail": "untrusted browser origin"}, status_code=403)
-        if request.method != "OPTIONS" and request.url.path not in {"/health", "/ready"}:
+        public_probe = settings.api_transport == "tcp" and request.url.path in {"/health", "/ready"}
+        if (settings.api_transport == "unix" or request.method != "OPTIONS") and not public_probe:
             supplied = request.headers.get("authorization", "")
             if not secrets.compare_digest(supplied.encode(), ("Bearer " + app.state.api_token).encode()):
                 return JSONResponse({"detail": "Local access key required"}, status_code=401,
@@ -167,6 +177,9 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
 
     @app.get("/ready")
     async def ready() -> dict:
+        signer = runtime.security_kernel.signer
+        if isinstance(signer, IsolatedCapabilitySigner) and not signer.available:
+            raise HTTPException(503, "Capability signer is unavailable")
         return ready_status
 
     @app.get("/health")

@@ -1,7 +1,7 @@
 const configured = import.meta.env.VITE_SYSTEMAI_API ?? 'http://127.0.0.1:8765';
 const origin = new URL(configured);
-if (origin.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('SystemAI API must be a plain loopback HTTP origin');
-export const API = origin.origin;
+if (origin.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname) || origin.username || origin.password || !['/', '/api'].includes(origin.pathname) || origin.search || origin.hash) throw new Error('SystemAI API must be a loopback HTTP origin or its /api gateway');
+export const API = origin.origin + (origin.pathname === '/api' ? '/api' : '');
 let currentKey = '';
 let currentMediaKey = '';
 export function mediaKey() { try { return sessionStorage.getItem('systemai.mediaKey') || currentMediaKey; } catch { return currentMediaKey; } }
@@ -30,7 +30,8 @@ export function expireAccessKey(rejected: string) {
   try { (window.top || window).location.reload(); } catch { window.location.reload(); }
 }
 export async function apiFetch(url: string, options: RequestInit = {}) {
-  if (new URL(url).origin !== API) throw new Error('Refusing to send local access key to another origin');
+  const target = new URL(url);
+  if (target.origin !== origin.origin || (origin.pathname === '/api' && !target.pathname.startsWith('/api/'))) throw new Error('Refusing to send local access key to another origin or route');
   const key = accessKey();
   const headers = new Headers(options.headers);
   headers.set('authorization', `Bearer ${key}`);

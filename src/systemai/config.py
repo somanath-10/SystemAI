@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from datetime import date
+from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
     data_dir: Path = Path.home() / ".systemai" / "runtime"
     api_host: str = "127.0.0.1"
     api_port: int = 8765
+    api_transport: Literal["tcp", "unix"] = "tcp"
+    signer_binary: Path | None = None
     api_token: SecretStr = SecretStr("")
     autonomy_mode: str = "standard_auto"
     allowed_roots: str = f"{Path.home() / 'Documents'}:{Path.home() / 'Downloads'}:/tmp"

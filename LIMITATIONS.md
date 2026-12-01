@@ -4,7 +4,7 @@ This file is intentionally explicit so the codebase is not confused with the fin
 
 ## Rust kernel execution
 
-The Rust Security Kernel builds and has its own tests. The app uses the Python reference kernel. Production integration still needs the Rust signing authority and authenticated local IPC.
+Unix IPC mode uses an isolated Rust signing process. The Python kernel still evaluates canonical policy and approvals. Windows named pipes and moving policy enforcement into Rust remain open. The browser-facing bridge still uses authenticated loopback HTTP.
 
 ## Desktop
 

@@ -4,7 +4,8 @@ import { WebSocketServer } from 'ws'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { attachAgent } from './agent.mjs'
 import { permittedTool } from './policy.mjs'
-import { api, ROOT, validAccessKey } from './config.mjs'
+import { api, API_SOCKET, ROOT, validAccessKey } from './config.mjs'
+import { proxyUiApi } from './api-proxy.mjs'
 import { proxySpeech, speechStatus } from './speech.mjs'
 import { chromeAvailable } from './chrome.mjs'
 import { homedir, tmpdir } from 'node:os'
@@ -428,10 +429,12 @@ const handleRequest = async (req, res) => {
   res.setHeader('referrer-policy', 'no-referrer')
 
   if (req.method === 'OPTIONS') {
-    res.setHeader('access-control-allow-methods', 'GET,POST,OPTIONS')
+    res.setHeader('access-control-allow-methods', 'GET,POST,DELETE,OPTIONS')
     res.writeHead(204, cors)
     return res.end()
   }
+
+  if (API_SOCKET && req.url?.startsWith('/api/')) return proxyUiApi(req, res, cors)
 
   const bearer = req.headers.authorization?.replace(/^Bearer /, '')
   const cookie = req.headers.cookie?.split(';').map((part) => part.trim()).find((part) => part.startsWith('systemai_access='))?.slice('systemai_access='.length)

@@ -17,6 +17,7 @@ from systemai.core.capabilities import CapabilityRegistry
 from systemai.security.approvals import ApprovalStore
 from systemai.security.provenance import provenance_constraints_for, requires_provenance_approval
 from systemai.security.signing import CapabilitySigner, action_hash
+from systemai.security.isolated_signer import IsolatedCapabilitySigner, SigningAuthorityUnavailable
 from systemai.security.origin import browser_origin
 
 
@@ -67,7 +68,7 @@ class SecurityKernel:
         self,
         *,
         registry: CapabilityRegistry,
-        signer: CapabilitySigner,
+        signer: CapabilitySigner | IsolatedCapabilitySigner,
         approvals: ApprovalStore,
     ) -> None:
         self.registry = registry
@@ -137,14 +138,17 @@ class SecurityKernel:
             required_isolation=self._required_isolation(action),
             allowed_scope=allowed_scope,
         )
-        token, _claims = self.signer.issue(
-            action=action,
-            session_id=context.session_id,
-            executor_id=context.executor_id,
-            device_id=context.device_id,
-            approval_id=approval_id,
-            provenance_constraints=provenance_constraints_for(action),
-        )
+        try:
+            token, _claims = self.signer.issue(
+                action=action,
+                session_id=context.session_id,
+                executor_id=context.executor_id,
+                device_id=context.device_id,
+                approval_id=approval_id,
+                provenance_constraints=provenance_constraints_for(action),
+            )
+        except SigningAuthorityUnavailable as exc:
+            return AuthorizationResult(decision=decision.model_copy(update={"decision": "deny", "reason": str(exc)}))
         return AuthorizationResult(decision=decision, capability_token=token, approval_id=approval_id)
 
     def canonical_summary(self, action: ActionIntent, risk: RiskLevel, reversible: bool) -> str:

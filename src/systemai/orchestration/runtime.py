@@ -906,8 +906,8 @@ class SystemAIRuntime:
         if any(session.lock.locked() for session in self.sessions.values()):
             raise RuntimeError("Cannot close a runtime while a task is executing")
         self._closed = True
-        if ownership := getattr(self, "_ownership", None):
-            ownership.close()
+        if release := getattr(self, "_release", None):
+            release()
 
     @staticmethod
     def _action_from_snapshot(value: dict[str, Any]):

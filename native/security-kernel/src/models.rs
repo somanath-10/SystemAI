@@ -10,6 +10,8 @@ pub struct ResourceScope {
     pub value: String,
     #[serde(default)]
     pub recursive: bool,
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

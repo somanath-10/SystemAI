@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { ROOT } from '../bridge/config.mjs'
+import { API_SOCKET, ROOT } from '../bridge/config.mjs'
 import { reuseLocalApi } from './api-ready.mjs'
 import './vendor.mjs'
 
@@ -33,5 +33,10 @@ if (!runningApi) {
 }
 run('bridge', process.execPath, [resolve(ROOT, 'jarvis-main/bridge/server.mjs')], ROOT)
 const ui = resolve(ROOT, 'apps/desktop/ui')
-run('ui', process.execPath, [resolve(ui, 'node_modules/vite/bin/vite.js')], ui)
+const bridgePort = process.env.SYSTEMAI_BRIDGE_PORT || process.env.JARVIS_BRIDGE_PORT || '8787'
+const uiEnv = API_SOCKET ? {
+  VITE_SYSTEMAI_API: `http://127.0.0.1:${bridgePort}/api`,
+  VITE_BRIDGE_URL: `ws://127.0.0.1:${bridgePort}`,
+} : {}
+run('ui', process.execPath, [resolve(ui, 'node_modules/vite/bin/vite.js')], ui, uiEnv)
 console.log('SystemAI workspace: http://127.0.0.1:5802 · Message, Task Center, or “Hey Jarvis”.')

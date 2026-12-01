@@ -1,4 +1,4 @@
-.PHONY: test check bridge-test compile doctor api acceptance schemas dev ui-dev ui-build security-kernel-test clean
+.PHONY: test check bridge-test compile doctor api acceptance schemas dev ui-dev ui-build security-kernel-test ipc-test clean
 
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 PYTHONPATH := src
@@ -6,7 +6,7 @@ PYTHONPATH := src
 test:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m pytest -q
 
-check: compile test bridge-test ui-build security-kernel-test acceptance
+check: compile test bridge-test ui-build security-kernel-test ipc-test acceptance
 
 bridge-test:
 	cd jarvis-main && npm run lint
@@ -39,6 +39,10 @@ ui-build:
 
 security-kernel-test:
 	cd native/security-kernel && cargo test
+
+ipc-test:
+	cd native/security-kernel && cargo build --locked --target-dir target
+	SYSTEMAI_TEST_SIGNER="$(CURDIR)/native/security-kernel/target/debug/systemai-security-kernel" PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m pytest -q tests/test_production_ipc.py
 
 clean:
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +

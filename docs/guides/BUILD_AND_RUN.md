@@ -49,8 +49,13 @@ Routes:
 - `GET /approvals/{approval_id}`
 - `GET /events`
 
-The HTTP API is a development interface. Production architecture uses local authenticated IPC.
-It binds only to loopback, validates the Host header, and rejects browser writes from untrusted origins. This is not a substitute for production IPC authentication.
+### Authenticated Unix IPC
+
+The default `tcp` transport is for development and binds to loopback. On macOS and Linux, set `SYSTEMAI_API_TRANSPORT=unix` and point `SYSTEMAI_SIGNER_BINARY` at an absolute, trusted executable built with `cargo build --locked --release --manifest-path native/security-kernel/Cargo.toml`. The core API creates `api.sock` in the owner-only runtime data directory. Socket permissions are `0600`. Requests, including readiness and health, require the local access key.
+
+`make dev` configures the UI automatically. A separately built WebView can use `VITE_SYSTEMAI_API=http://127.0.0.1:8787/api` with the bridge running in Unix mode. The browser-facing bridge uses a loopback listener and forwards only workspace routes. Media credentials grant no API access.
+
+The Rust signer generates a key in memory for each runtime launch. It takes typed issuance requests through an inherited socket pair and provides only public verification material and short-lived capability tokens. Python policy makes the authorization decision. Executors verify the signed capability before acting. Unix mode requires the signer at startup and fails closed if the worker is lost. The boundary assumes a trusted local OS account and orchestrator. Windows named pipes and Apple distribution signing remain release work.
 
 ## 4. Command Center
 

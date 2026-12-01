@@ -3,9 +3,13 @@ use std::io::{self, BufRead, Write};
 use systemai_security_kernel::models::{ActionIntent, CapabilityDefinition};
 use systemai_security_kernel::policy::canonicalize;
 
+mod signer;
+
 fn main() -> anyhow::Result<()> {
-    // Development JSONL adapter. Production deployment should place this logic
-    // behind authenticated Unix-domain-socket / Windows named-pipe IPC.
+    if std::env::args().skip(1).eq(["--signer"]) {
+        return signer::serve();
+    }
+    anyhow::ensure!(std::env::args().len() == 1, "unknown kernel arguments");
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {

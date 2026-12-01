@@ -20,6 +20,7 @@ from systemai.orchestration import ActionJournal, EventStore, ResourceLeaseManag
 from systemai.monitoring import EventBus, ProcessMonitor
 from systemai.planner import DeveloperDiagnosisPlanner
 from systemai.security import ApprovalStore, CapabilitySigner, CapabilityVerifier, SecurityKernel
+from systemai.security.isolated_signer import IsolatedCapabilitySigner
 from systemai.security.local_access import RuntimeOwnership
 from systemai.verification import PostconditionVerifier
 
@@ -37,20 +38,36 @@ def build_runtime(
     data_dir = Path(data_dir).expanduser().resolve(strict=False)
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     data_dir.chmod(0o700)
+    settings = settings or Settings()
     ownership = RuntimeOwnership(data_dir)
+    isolated = None
     try:
-        runtime = _build_runtime(data_dir=data_dir, autonomy_mode=autonomy_mode, desktop_client=desktop_client, settings=settings)
+        if settings.api_transport == "unix":
+            if settings.signer_binary is None:
+                raise ValueError("Unix IPC requires SYSTEMAI_SIGNER_BINARY")
+            isolated = IsolatedCapabilitySigner(settings.signer_binary)
+            signer = isolated
+        else:
+            signer = CapabilitySigner.load_or_create(data_dir / "keys" / "capability-ed25519.pem")
+        runtime = _build_runtime(data_dir=data_dir, autonomy_mode=autonomy_mode, desktop_client=desktop_client,
+                                 settings=settings, signer=signer)
     except BaseException:
-        ownership.close()
+        _release_runtime(ownership, isolated)
         raise
-    runtime._ownership = ownership
-    finalize(runtime, ownership.close)
+    runtime._release = finalize(runtime, _release_runtime, ownership, isolated)
     return runtime
 
 
+def _release_runtime(ownership: RuntimeOwnership, signer: IsolatedCapabilitySigner | None) -> None:
+    try:
+        if signer is not None:
+            signer.close()
+    finally:
+        ownership.close()
+
+
 def _build_runtime(*, data_dir: Path, autonomy_mode: str | None, desktop_client: DesktopToolClient | None,
-                   settings: Settings | None) -> SystemAIRuntime:
-    settings = settings or Settings()
+                   settings: Settings, signer: CapabilitySigner | IsolatedCapabilitySigner) -> SystemAIRuntime:
     data_dir = Path(data_dir).expanduser().resolve(strict=False)
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     data_dir.chmod(0o700)
@@ -67,7 +84,6 @@ def _build_runtime(*, data_dir: Path, autonomy_mode: str | None, desktop_client:
     event_bus.subscribe("*", persist_monitor_event)
     process_monitor = ProcessMonitor(event_bus, interval_seconds=settings.process_monitor_interval_seconds) if settings.enable_process_monitor else None
     approvals = ApprovalStore(data_dir / "systemai.sqlite3")
-    signer = CapabilitySigner.load_or_create(data_dir / "keys" / "capability-ed25519.pem")
     registry = default_capabilities()
     kernel = SecurityKernel(registry=registry, signer=signer, approvals=approvals)
     gateway = ExecutionGateway()
