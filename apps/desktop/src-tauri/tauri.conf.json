@@ -5,7 +5,7 @@
   "identifier": "ai.system.systemai",
   "build": {
     "beforeDevCommand": "cd ../../../jarvis-main && npm start",
-    "beforeBuildCommand": "cd ../ui && npm run build",
+    "beforeBuildCommand": "npm run build",
     "devUrl": "http://127.0.0.1:5802",
     "frontendDist": "../ui/dist"
   },
