@@ -247,16 +247,19 @@ def assert_windows_acl(data_dir, pipe):
     sid, _ = owner_dacl()
     info = win32security.DACL_SECURITY_INFORMATION
     kind = win32security.SE_FILE_OBJECT
-    descriptors = [win32security.GetNamedSecurityInfo(str(path), kind, info)
+    descriptors = [(path.name, win32security.GetNamedSecurityInfo(str(path), kind, info))
                    for path in (data_dir, data_dir / "keys/local-api-token", data_dir / "api-pipe")]
     handle = win32file.CreateFile(pipe, win32con.READ_CONTROL, 0, None, win32con.OPEN_EXISTING, 0, None)
     try:
-        descriptors.append(win32security.GetSecurityInfo(handle, win32security.SE_KERNEL_OBJECT, info))
+        descriptors.append(("named pipe", win32security.GetSecurityInfo(handle, win32security.SE_KERNEL_OBJECT, info)))
     finally:
         handle.Close()
-    for descriptor in descriptors:
+    for name, descriptor in descriptors:
         dacl = descriptor.GetSecurityDescriptorDacl()
-        assert dacl.GetAceCount() == 1 and dacl.GetAce(0)[2] == sid
+        assert dacl is not None, name
+        entries = [dacl.GetAce(index) for index in range(dacl.GetAceCount())]
+        principals = [win32security.ConvertSidToStringSid(entry[2]) for entry in entries]
+        assert principals and set(principals) == {win32security.ConvertSidToStringSid(sid)}, (name, principals)
 
 
 def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> None:
