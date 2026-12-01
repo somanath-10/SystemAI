@@ -251,7 +251,7 @@ def assert_windows_acl(data_dir, pipe):
                    for path in (data_dir, data_dir / "keys/local-api-token", data_dir / "api-pipe")]
     handle = win32file.CreateFile(pipe, win32con.READ_CONTROL, 0, None, win32con.OPEN_EXISTING, 0, None)
     try:
-        descriptors.append(win32security.GetSecurityInfo(handle, kind, info))
+        descriptors.append(win32security.GetSecurityInfo(handle, win32security.SE_KERNEL_OBJECT, info))
     finally:
         handle.Close()
     for descriptor in descriptors:
