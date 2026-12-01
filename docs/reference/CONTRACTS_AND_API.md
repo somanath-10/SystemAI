@@ -180,4 +180,4 @@ Body:
 
 ## Production IPC note
 
-This loopback-only HTTP interface is for development and Command Center prototyping. It rejects untrusted browser origins and Host headers but is not an authenticated privilege boundary. Final privileged communication requires authenticated Unix sockets on macOS/Linux and named pipes on Windows.
+The production core API uses authenticated Unix sockets on macOS/Linux and authenticated named pipes on Windows. The Command Center reaches the core through the authenticated loopback bridge. The direct TCP API is available for development.

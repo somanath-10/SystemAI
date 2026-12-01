@@ -7,4 +7,5 @@ def browser_origin(url: str) -> str:
         raise ValueError("browser URL must be HTTP(S) without credentials")
     if parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("non-loopback browser origins require HTTPS")
-    return f"{parsed.scheme}://{parsed.hostname}{f':{parsed.port}' if parsed.port else ''}"
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"{parsed.scheme}://{host}{f':{parsed.port}' if parsed.port else ''}"

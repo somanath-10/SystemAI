@@ -4,7 +4,7 @@ This file is intentionally explicit so the codebase is not confused with the fin
 
 ## Rust kernel execution
 
-Unix IPC mode uses an isolated Rust signing process. The Python kernel still evaluates canonical policy and approvals. Windows named pipes and moving policy enforcement into Rust remain open. The browser-facing bridge still uses authenticated loopback HTTP.
+Production IPC uses an isolated Rust policy and signing process. It relies on the local OS account and Python orchestrator to supply trusted task context and record user decisions. Executors independently verify each capability. The browser-facing bridge uses authenticated loopback HTTP.
 
 ## Desktop
 
@@ -40,4 +40,4 @@ The ad-hoc signed app has been built, copied from a DMG and opened against the l
 
 ## Cross-platform
 
-Core contracts are platform neutral; Windows/Linux are not considered production complete.
+The core API supports Windows named pipes and Unix sockets on macOS and Linux. Desktop control and packaged desktop acceptance are macOS-specific.

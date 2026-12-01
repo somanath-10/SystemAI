@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path.home() / ".systemai" / "runtime"
     api_host: str = "127.0.0.1"
     api_port: int = 8765
-    api_transport: Literal["tcp", "unix"] = "tcp"
+    api_transport: Literal["tcp", "unix", "pipe"] = "tcp"
     signer_binary: Path | None = None
     api_token: SecretStr = SecretStr("")
     autonomy_mode: str = "standard_auto"

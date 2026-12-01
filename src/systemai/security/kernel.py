@@ -49,12 +49,7 @@ class SecurityContext:
 
 
 class SecurityKernel:
-    """Python reference/dev implementation of the V3 trusted kernel contract.
-
-    The production repository also contains a Rust crate skeleton that owns this
-    boundary in deployment. This Python implementation is intentionally strict so
-    all integration/evaluation tests can run in environments without Rust.
-    """
+    """Delegate production authorization to Rust and retain the TCP development policy."""
 
     HARD_DENY_PREFIXES = (
         "security.bypass",
@@ -76,6 +71,8 @@ class SecurityKernel:
         self.approvals = approvals
 
     def authorize(self, action: ActionIntent, context: SecurityContext) -> AuthorizationResult:
+        if isinstance(self.signer, IsolatedCapabilitySigner):
+            return self._authorize_rust(action, context)
         if action.task_id != context.task_id:
             return AuthorizationResult(decision=self._deny("Action task does not match security context.", RiskLevel.CRITICAL, "task-binding"))
         if not self.registry.has(action.capability):
@@ -138,18 +135,36 @@ class SecurityKernel:
             required_isolation=self._required_isolation(action),
             allowed_scope=allowed_scope,
         )
-        try:
-            token, _claims = self.signer.issue(
-                action=action,
-                session_id=context.session_id,
-                executor_id=context.executor_id,
-                device_id=context.device_id,
-                approval_id=approval_id,
-                provenance_constraints=provenance_constraints_for(action),
-            )
-        except SigningAuthorityUnavailable as exc:
-            return AuthorizationResult(decision=decision.model_copy(update={"decision": "deny", "reason": str(exc)}))
+        token, _claims = self.signer.issue(
+            action=action,
+            session_id=context.session_id,
+            executor_id=context.executor_id,
+            device_id=context.device_id,
+            approval_id=approval_id,
+            provenance_constraints=provenance_constraints_for(action),
+        )
         return AuthorizationResult(decision=decision, capability_token=token, approval_id=approval_id)
+
+    def _authorize_rust(self, action: ActionIntent, context: SecurityContext) -> AuthorizationResult:
+        assert isinstance(self.signer, IsolatedCapabilitySigner)
+        try:
+            result = self.signer.authorize(action, context)
+        except SigningAuthorityUnavailable as exc:
+            return AuthorizationResult(decision=self._deny(str(exc), RiskLevel.CRITICAL, "authority-unavailable"))
+        if result.decision.decision != "require_approval":
+            return result
+        current_hash = action_hash(action)
+        prior = self.approvals.get(context.approval_id) if context.approval_id else None
+        if (prior and prior["action_id"] == action.action_id and prior["task_id"] == action.task_id
+                and prior["action_hash"] == current_hash and prior["approved"] is None):
+            result.approval_id = context.approval_id
+        else:
+            result.approval_id = self.approvals.request(
+                action_id=action.action_id, task_id=action.task_id, requested_by=context.actor_id,
+                canonical_summary=self.canonical_summary(action, result.decision.risk, result.decision.canonical_reversible),
+                reason="Canonical policy requires user approval.", action_hash=current_hash,
+            )
+        return result
 
     def canonical_summary(self, action: ActionIntent, risk: RiskLevel, reversible: bool) -> str:
         target = action.target.model_dump(exclude_none=True) if action.target else {}

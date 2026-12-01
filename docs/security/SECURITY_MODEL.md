@@ -119,4 +119,4 @@ Task API includes pause, cancel and take-control states. V2 desktop integration 
 
 ## Production Rust boundary
 
-`native/security-kernel/` contains the source for the production security authority. In this build environment Rust was unavailable, so the Python reference implementation is what is executable/tested locally. Deployment should not treat Python ownership of the private signing key as the final production trust boundary.
+`native/security-kernel/` contains the production security authority. It owns the signing key, evaluates each typed action against the capability catalog and task scope, and reads durable approval records before signing. The runtime protects access with the current-user Unix socket or Windows named pipe and a workspace access key. The orchestrator supplies task context and records the user's decision.

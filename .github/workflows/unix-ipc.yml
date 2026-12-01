@@ -1,4 +1,4 @@
-name: Unix IPC
+name: Production IPC
 
 on:
   push:
@@ -29,5 +29,30 @@ jobs:
           python3 -m venv .venv
           .venv/bin/python -m pip install -r requirements.lock.txt -e '.[dev]'
           npm --prefix jarvis-main ci --no-audit --no-fund
-      - name: Verify the real Unix socket, bridge, and Rust signer
+      - name: Verify the real Unix socket, bridge, and Rust authority
         run: make ipc-test
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Install project dependencies
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install -r requirements.lock.txt -e '.[dev]'
+          npm --prefix jarvis-main ci --no-audit --no-fund
+      - name: Verify the real Windows pipe, bridge, and Rust authority
+        run: |
+          cargo build --locked --manifest-path native/security-kernel/Cargo.toml --target-dir native/security-kernel/target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:SYSTEMAI_TEST_SIGNER = (Resolve-Path native/security-kernel/target/debug/systemai-security-kernel.exe)
+          .venv\Scripts\python.exe -m pytest -q tests/test_production_ipc.py

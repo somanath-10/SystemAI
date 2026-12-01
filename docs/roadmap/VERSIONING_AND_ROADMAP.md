@@ -33,7 +33,7 @@ first release flagship goal:
 
 In progress. Signed desktop actions and isolated Playwright browser actions use allowlists, approvals, durable task records, and fresh postcondition checks. Browser actions have passed an installed-Chrome local fixture and Command Center navigation. Native desktop input validation and release packaging remain open.
 
-- Authenticated Unix IPC and isolated Rust signing are implemented. Full Rust policy enforcement remains open.
+- Authenticated Unix and Windows IPC use the isolated Rust policy and signing authority.
 - Stable signed macOS application/driver identity.
 - Accessibility + Screen Recording onboarding.
 - Cua `ComputerExecutor` backend under SystemAI policy (implemented, native acceptance pending).

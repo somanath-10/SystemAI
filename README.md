@@ -35,7 +35,7 @@ It is not an unrestricted desktop bot and it does not give an LLM a root/admin s
 - Pause / stop / take-control task states and API controls.
 - 50-case initial evaluation catalog and security categories.
 - React/Tauri Command Center source.
-- Production Rust Security Kernel crate source plus a strict Python reference kernel used by local tests in environments without Rust.
+- Isolated Rust policy enforcement and capability signing over authenticated local IPC, with a Python reference kernel for TCP development.
 - Existing Cua/macOS V0.2 adapter code retained for V2 integration.
 - V2 browser actions (navigate, observe, click, fill, download, upload) through an isolated Chrome profile, exact origin allowlist, approval for mutations, signed execution, and fresh verification.
 - V2 desktop action pipeline (application launch, window observation, click, set value) through a Cua driver when installed and permissioned; fake-driver integration tests cover the signed path.
@@ -47,7 +47,7 @@ It is not an unrestricted desktop bot and it does not give an LLM a root/admin s
 - Shared conversation/linked-task budgets, interruption-safe task tracking, durable Task Center history, and Workspace tools for notes, alerts, skill review, routing and audit. Message offers local text or OpenAI tools. Optional ElevenLabs and explicitly allowlisted read-only MCP calls are also metered.
 
 ## Release status
-The first release covers developer diagnosis and bounded repair. macOS and Linux have an authenticated Unix-socket mode with an isolated Rust signer. Browser automation is exercised with installed Chrome. Native desktop acceptance requires the signed Cua driver and macOS permissions. Cloud adapters have mock integration tests. Live calls need credentials and verified rate and budget settings. Full Rust policy enforcement, qualified skills, and distribution packaging remain open.
+The first release covers developer diagnosis and bounded repair. Production mode runs policy enforcement and capability signing in Rust and serves the core API over authenticated Unix sockets on macOS/Linux or named pipes on Windows. Browser automation is exercised with installed Chrome. Native desktop acceptance requires the signed Cua driver and macOS permissions. Live cloud calls need credentials and verified rate and budget settings. Qualified skills and distribution packaging remain open.
 
 The full product-level completion criteria from the master blueprint remain preserved in `docs/source/SystemAI_MASTER_BLUEPRINT_UPDATED.md`.
 
@@ -132,7 +132,7 @@ For optional semantic memory, install an embedding model and set `SYSTEMAI_OLLAM
 
 `GET /tasks/{task_id}/skill-candidate` derives a non-executable preview from a task's durable snapshot. It blocks candidates with missing provenance, untrusted/secret sources, higher-risk actions, or weak verification. `POST /tasks/{task_id}/skill-candidate/review` accepts the current `candidate_hash` and a `retain` or `reject` decision; the hash-bound decision is kept in the event log for later inspection and is ignored if the candidate changes. This local review label does not save a reusable skill, qualify or replay a task, sign a skill, or bypass the normal action authority chain.
 
-For the production runtime transport on macOS or Linux, build the signer and start the workspace in Unix IPC mode. The core API binds only to an owner-only socket and requires the local access key. See the [IPC configuration and trust boundary](docs/guides/BUILD_AND_RUN.md#authenticated-unix-ipc).
+For the production runtime transport, build the Rust authority and start the workspace in IPC mode for your OS. The core API requires the local access key. [IPC configuration and trust boundary](docs/guides/BUILD_AND_RUN.md#authenticated-local-ipc)
 
 ```bash
 cargo build --locked --release --manifest-path native/security-kernel/Cargo.toml
@@ -144,7 +144,7 @@ SYSTEMAI_SIGNER_BINARY="$PWD/native/security-kernel/target/release/systemai-secu
 
 ```bash
 make test
-make check  # also bridge/Chrome, UI build, Rust, Unix IPC and acceptance checks
+make check  # also bridge/Chrome, UI build, Rust, local IPC and acceptance checks
 ```
 
 The suite includes the original V0.x core tests plus tests for capability signing/replay, canonical risk, provenance approvals, event-chain integrity, resource leases, action journaling, sandbox behavior, diagnosis safety and a real local port-conflict repair workflow.

@@ -39,7 +39,7 @@ def _run_unix(settings: Settings) -> None:
         except FileNotFoundError:
             pass
 
-    app = create_app(settings=settings, unlink_socket=unlink_socket)
+    app = create_app(settings=settings, cleanup_endpoint=unlink_socket)
     try:
         _remove_stale_socket(path)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
@@ -58,7 +58,15 @@ def _run_unix(settings: Settings) -> None:
 
 def main() -> None:
     settings = Settings()
+    if settings.api_transport == "pipe":
+        if os.name != "nt":
+            raise ValueError("The pipe transport requires Windows")
+        from systemai.api.windows_pipe import run_windows_pipe
+        run_windows_pipe(settings)
+        return
     if settings.api_transport == "unix":
+        if os.name != "posix":
+            raise ValueError("The unix transport requires macOS or Linux")
         _run_unix(settings)
         return
     if settings.api_host not in {"127.0.0.1", "::1", "localhost"}:

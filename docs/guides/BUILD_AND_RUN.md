@@ -49,13 +49,20 @@ Routes:
 - `GET /approvals/{approval_id}`
 - `GET /events`
 
-### Authenticated Unix IPC
+### Authenticated local IPC
 
-The default `tcp` transport is for development and binds to loopback. On macOS and Linux, set `SYSTEMAI_API_TRANSPORT=unix` and point `SYSTEMAI_SIGNER_BINARY` at an absolute, trusted executable built with `cargo build --locked --release --manifest-path native/security-kernel/Cargo.toml`. The core API creates `api.sock` in the owner-only runtime data directory. Socket permissions are `0600`. Requests, including readiness and health, require the local access key.
+The default `tcp` transport binds to loopback for development. Build the authority with `cargo build --locked --release --manifest-path native/security-kernel/Cargo.toml` and set `SYSTEMAI_SIGNER_BINARY` to the absolute path of the trusted executable in `native/security-kernel/target/release` (`systemai-security-kernel.exe` on Windows).
 
-`make dev` configures the UI automatically. A separately built WebView can use `VITE_SYSTEMAI_API=http://127.0.0.1:8787/api` with the bridge running in Unix mode. The browser-facing bridge uses a loopback listener and forwards only workspace routes. Media credentials grant no API access.
+| OS | `SYSTEMAI_API_TRANSPORT` | Core API endpoint |
+| --- | --- | --- |
+| macOS and Linux | `unix` | `api.sock` in the private runtime directory, with mode `0600` |
+| Windows | `pipe` | A randomized local named pipe with a current-user DACL, discovered through `api-pipe` in the private runtime directory |
 
-The Rust signer generates a key in memory for each runtime launch. It takes typed issuance requests through an inherited socket pair and provides only public verification material and short-lived capability tokens. Python policy makes the authorization decision. Executors verify the signed capability before acting. Unix mode requires the signer at startup and fails closed if the worker is lost. The boundary assumes a trusted local OS account and orchestrator. Windows named pipes and Apple distribution signing remain release work.
+All core API requests, including readiness and health, require the local access key. Windows pipes reject remote clients.
+
+`npm --prefix jarvis-main start` configures the UI automatically. On Windows, create the Python environment with `python -m venv .venv` and install the project with `.venv\Scripts\python.exe -m pip install -e '.[dev,browser]'`. A separately built WebView can use `VITE_SYSTEMAI_API=http://127.0.0.1:8787/api` with the bridge running in IPC mode. The browser-facing bridge uses a loopback listener and forwards only workspace routes. Media credentials grant no API access.
+
+The Rust authority generates an in-memory key on each launch. It receives typed action and task context over inherited anonymous pipes, evaluates policy, and checks any required approval against the SQLite record and exact action hash before signing. Executors independently verify the short-lived, single-use capability before acting. IPC mode requires the Rust authority at startup and fails closed if the worker is lost. The boundary assumes a trusted local OS account and orchestrator.
 
 ## 4. Command Center
 

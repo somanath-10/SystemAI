@@ -114,7 +114,7 @@ class SkillCandidateReviewRequest(BaseModel):
 
 
 def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClient | None = None,
-               settings: Settings | None = None, unlink_socket: Callable[[], None] | None = None) -> FastAPI:
+               settings: Settings | None = None, cleanup_endpoint: Callable[[], None] | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
@@ -127,8 +127,8 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
                     await runtime.browser.close()
             finally:
                 try:
-                    if unlink_socket is not None:
-                        unlink_socket()
+                    if cleanup_endpoint is not None:
+                        cleanup_endpoint()
                 finally:
                     runtime.close()
 
@@ -150,7 +150,7 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
             if origin and origin not in local_ui_origins:
                 return JSONResponse({"detail": "untrusted browser origin"}, status_code=403)
         public_probe = settings.api_transport == "tcp" and request.url.path in {"/health", "/ready"}
-        if (settings.api_transport == "unix" or request.method != "OPTIONS") and not public_probe:
+        if (settings.api_transport != "tcp" or request.method != "OPTIONS") and not public_probe:
             supplied = request.headers.get("authorization", "")
             if not secrets.compare_digest(supplied.encode(), ("Bearer " + app.state.api_token).encode()):
                 return JSONResponse({"detail": "Local access key required"}, status_code=401,

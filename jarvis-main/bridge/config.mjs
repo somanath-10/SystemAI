@@ -19,7 +19,19 @@ if (parsed.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes
 export const MCP_CONFIG = resolve(ROOT, process.env.SYSTEMAI_MCP_CONFIG || 'config/mcp.json')
 const directory = process.env.SYSTEMAI_DATA_DIR || resolve(homedir(), '.systemai/runtime')
 const dataDir = resolve(ROOT, directory.startsWith('~/') ? resolve(homedir(), directory.slice(2)) : directory)
-export const API_SOCKET = process.env.SYSTEMAI_API_TRANSPORT === 'unix' ? resolve(dataDir, 'api.sock') : null
+const apiTransport = process.env.SYSTEMAI_API_TRANSPORT
+export const API_SOCKET = apiTransport === 'unix' ? resolve(dataDir, 'api.sock') :
+  apiTransport === 'pipe' ? resolve(dataDir, 'api-pipe') : null
+
+function socketPath() {
+  if (apiTransport !== 'pipe') return API_SOCKET
+  const name = readFileSync(API_SOCKET, 'utf8').trim()
+  const prefix = String.raw`\\.\pipe\systemai-`
+  if (!name.startsWith(prefix) || !/^[0-9a-f]{32}$/.test(name.slice(prefix.length))) {
+    throw new Error('Invalid SystemAI named pipe discovery file')
+  }
+  return name
+}
 export function apiToken() {
   const token = process.env.SYSTEMAI_API_TOKEN || readFileSync(resolve(dataDir, 'keys/local-api-token'), 'utf8').trim()
   if (token.length < 32 || !/^[!-~]+$/.test(token)) throw new Error('Invalid local API access key')
@@ -41,7 +53,7 @@ export function apiRequest(path, options = {}) {
   if (!API_SOCKET) return fetch(`${API}${path}`, { ...options, signal })
   return new Promise((done, reject) => {
     const outgoing = request({
-      socketPath: API_SOCKET, path, method: options.method, signal,
+      socketPath: socketPath(), path, method: options.method, signal,
       headers: { ...Object.fromEntries(new Headers(options.headers)), host: '127.0.0.1' },
     }, (incoming) => {
       const status = incoming.statusCode

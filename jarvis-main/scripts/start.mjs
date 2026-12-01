@@ -27,8 +27,8 @@ process.on('SIGINT', () => stop())
 process.on('SIGTERM', () => stop())
 const runningApi = await reuseLocalApi()
 if (!runningApi) {
-  const python = resolve(ROOT, '.venv/bin/python')
-  if (!existsSync(python)) throw new Error('Install the Python project into .venv before starting: python3 -m venv .venv && .venv/bin/pip install -e .[dev,browser]')
+  const python = resolve(ROOT, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+  if (!existsSync(python)) throw new Error('Install the Python project with the .venv Python interpreter before starting')
   run('api', python, ['-m', 'systemai.api.run'], ROOT)
 }
 run('bridge', process.execPath, [resolve(ROOT, 'jarvis-main/bridge/server.mjs')], ROOT)

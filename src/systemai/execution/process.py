@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
+import subprocess
 from contextlib import ExitStack
 from pathlib import Path
 from time import perf_counter
@@ -68,7 +70,7 @@ class ProcessExecutor(AuthorizedExecutor):
                         env=env,
                         stdout=output_stream(stdout_path),
                         stderr=output_stream(stderr_path),
-                        start_new_session=True,
+                        **({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}),
                     )
                 self.started_processes[proc.pid] = proc
                 output = {"pid": proc.pid, "argv": argv, "cwd": str(cwd)}

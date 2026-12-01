@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -19,12 +20,15 @@ from cryptography.exceptions import InvalidSignature
 from systemai.api.local_server import create_app
 from systemai.api.run import _remove_stale_socket
 from systemai.config import Settings
-from systemai.contracts.models import ActionIntent, ActionTarget, ResourceScope
+from systemai.contracts.models import ActionIntent, ActionTarget, ResourceScope, RiskLevel, SourceProvenance
+from systemai.core.capabilities import default_capabilities
 from systemai.security.isolated_signer import SigningAuthorityUnavailable
 from systemai.security.kernel import SecurityContext
 from systemai.security.signing import CapabilityVerifier
 
 ROOT = Path(__file__).resolve().parents[1]
+WINDOWS = os.name == "nt"
+TRANSPORT = "pipe" if WINDOWS else "unix"
 
 
 @pytest.fixture
@@ -35,8 +39,8 @@ def signer_binary() -> Path:
     return Path(binary).resolve(strict=True)
 
 
-def test_unix_startup_refuses_a_missing_signer(tmp_path: Path) -> None:
-    settings = Settings(_env_file=None, api_transport="unix", data_dir=tmp_path)
+def test_production_startup_refuses_a_missing_authority(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, api_transport=TRANSPORT, data_dir=tmp_path)
     with pytest.raises(ValueError, match="SYSTEMAI_SIGNER_BINARY"):
         create_app(settings=settings)
     assert not (tmp_path / "keys" / "capability-ed25519.pem").exists()
@@ -51,37 +55,38 @@ def test_unix_startup_does_not_replace_regular_files(tmp_path: Path) -> None:
 
 
 def test_rust_signer_binding_loss_and_rotation(tmp_path: Path, signer_binary: Path) -> None:
-    settings = Settings(_env_file=None, api_transport="unix", signer_binary=signer_binary, data_dir=tmp_path)
+    settings = Settings(_env_file=None, api_transport=TRANSPORT, signer_binary=signer_binary, data_dir=tmp_path)
     app = create_app(settings=settings)
     runtime = app.state.runtime
     signer = runtime.security_kernel.signer
     file_path = tmp_path / "fixture"
     file_path.write_text("test")
     action = ActionIntent(
-        task_id="test", capability="file.read", target=ActionTarget(path=str(file_path)), expected_result="read fixture",
+        task_id="test", capability="file.read", target=ActionTarget(path=str(file_path)), expected_result="read café",
         resource_scope=[ResourceScope(kind="filesystem", value=str(file_path), permissions=["read"])],
+        provenance=[SourceProvenance(trust_class="untrusted", sensitivity="sensitive")],
     )
+    context = SecurityContext(actor_id="test", session_id="session", task_id=action.task_id,
+                              executor_id="filesystem", allowed_roots=(tmp_path,), autonomy_mode="standard_auto")
     try:
-        token, claims = signer.issue(action=action, session_id="session", executor_id="filesystem",
-                                      provenance_constraints=["fixture"])
+        authorization = signer.authorize(action, context)
+        assert authorization.decision.decision == "allow"
+        token = authorization.capability_token
         verifier = CapabilityVerifier.from_pem(signer.public_key_pem(), executor_id="filesystem", device_id="local")
-        assert verifier.verify(token, action=action) == claims
+        claims = verifier.verify(token, action=action)
         assert claims.resource_scope == action.resource_scope
-        assert claims.provenance_constraints == ["fixture"]
+        assert claims.provenance_constraints == ["contains_untrusted_provenance", "sensitivity:sensitive"]
         with pytest.raises(SigningAuthorityUnavailable, match="rejected"):
-            signer.issue(action=action, session_id="session", executor_id="filesystem", ttl_seconds=61)
+            signer._exchange({"op": "issue"})
         assert signer.available
         with pytest.raises(ValueError, match="replay"):
             verifier.verify(token, action=action)
         signer._process.kill()
         signer._process.wait(timeout=5)
-        authorization = runtime.security_kernel.authorize(action, SecurityContext(
-            actor_id="test", session_id="session", task_id=action.task_id, executor_id="filesystem",
-            allowed_roots=(tmp_path,), autonomy_mode="standard_auto",
-        ))
+        authorization = runtime.security_kernel.authorize(action, context)
         assert authorization.decision.decision == "deny"
         assert authorization.capability_token is None
-        assert "signer" in authorization.decision.reason.lower()
+        assert "authority" in authorization.decision.reason.lower()
     finally:
         runtime.close()
     restored = create_app(settings=settings).state.runtime
@@ -93,6 +98,75 @@ def test_rust_signer_binding_loss_and_rotation(tmp_path: Path, signer_binary: Pa
         assert not (tmp_path / "keys" / "capability-ed25519.pem").exists()
     finally:
         restored.close()
+
+
+def test_rust_capability_catalog_matches_runtime() -> None:
+    embedded = json.loads((ROOT / "native/security-kernel/src/capabilities.json").read_text())
+    assert embedded == {definition.name: {
+        "risk": definition.risk.value, "executor": definition.executor, "reversible": definition.reversible,
+    } for definition in default_capabilities().list()}
+
+
+def test_rust_policy_independently_binds_scope_risk_and_approval(tmp_path, signer_binary):
+    runtime = create_app(settings=Settings(_env_file=None, api_transport=TRANSPORT, signer_binary=signer_binary,
+                                           data_dir=tmp_path / "runtime")).state.runtime
+    kernel = runtime.security_kernel
+    root = tmp_path / "project"
+    root.mkdir()
+    context = SecurityContext(actor_id="test", task_id="task", session_id="session", executor_id="filesystem",
+                              autonomy_mode="standard_auto", allowed_roots=(root,))
+    read = ActionIntent(task_id=context.task_id, capability="file.read", expected_result="inspect",
+                        target=ActionTarget(path=str(root / "fixture")), risk=RiskLevel.OBSERVE)
+    authorize = kernel.signer.authorize
+    try:
+        assert authorize(read, replace(context, autonomy_mode="observe")).decision.decision == "allow"
+        for updates, bound_context, rule in (
+            ({"task_id": "other"}, context, "task-binding"),
+            ({}, replace(context, executor_id="process"), "executor-binding"),
+            ({"capability": "credential.extract"}, context, "hard-deny"),
+            ({"capability": "unknown.name"}, context, "unregistered-capability"),
+            ({"target": ActionTarget(path=str(tmp_path / "outside"))}, context, "scope-denied"),
+            ({"capability": "file.move", "parameters": {"destination": str(tmp_path / "outside")}}, context, "scope-denied"),
+            ({"capability": "git.inspect", "target": None, "parameters": {"project_root": str(tmp_path)}},
+             replace(context, executor_id="diagnostic"), "scope-denied"),
+            ({"capability": "browser.navigate", "target": ActionTarget(url="https://allowed.test"),
+              "parameters": {"url": "https://other.test"}}, replace(context, executor_id="browser",
+              allowed_browser_origins=("https://allowed.test",)), "scope-denied"),
+            ({"capability": "window.observe", "target": ActionTarget(bundle_id="org.example.other")},
+             replace(context, executor_id="computer", allowed_applications=("org.example.allowed",)), "scope-denied"),
+            ({"capability": "file.write"}, replace(context, autonomy_mode="observe"), "observe-only"),
+        ):
+            decision = authorize(read.model_copy(update=updates), bound_context)
+            assert decision.decision.decision == "deny" and decision.decision.policy_ids == [rule]
+            assert decision.capability_token is None
+        if not WINDOWS:
+            (root / "link").symlink_to(tmp_path, target_is_directory=True)
+            action = read.model_copy(update={"target": ActionTarget(path=str(root / "link" / "outside"))})
+            assert authorize(action, context).decision.decision == "deny"
+
+        start = read.model_copy(update={
+            "action_id": "start", "capability": "process.start", "target": ActionTarget(path=str(root)),
+            "provenance": [SourceProvenance(trust_class="untrusted")],
+        })
+        process_context = replace(context, executor_id="process")
+        assert authorize(start, replace(process_context, approval_id="made-up")).decision.decision == "require_approval"
+        assert authorize(start.model_copy(update={"provenance": []}), process_context).decision.decision == "allow"
+        delete = read.model_copy(update={"action_id": "delete", "capability": "file.delete",
+                                         "parameters": {"mode": "permanent"}, "risk_hint": RiskLevel.OBSERVE})
+        request = kernel.authorize(delete, context)
+        assert request.decision.decision == "require_approval"
+        assert request.decision.risk == RiskLevel.HIGH and not request.decision.canonical_reversible
+        approved_context = replace(context, approval_id=request.approval_id)
+        assert authorize(delete, approved_context).decision.decision == "require_approval"
+        kernel.approvals.decide(request.approval_id, approved=True, approved_by="test")
+        signed = authorize(delete, approved_context)
+        assert signed.decision.decision == "allow" and signed.approval_id == request.approval_id
+        changed = delete.model_copy(update={"parameters": {"mode": "trash"}})
+        assert authorize(changed, approved_context).decision.decision == "require_approval"
+        changed = delete.model_copy(update={"task_id": "other"})
+        assert authorize(changed, replace(approved_context, task_id="other")).decision.decision == "require_approval"
+    finally:
+        runtime.close()
 
 
 def free_port() -> int:
@@ -133,16 +207,47 @@ def wait_for(client, path, process, status=200):
     raise AssertionError(f"{path} did not return {status}")
 
 
-def test_unix_api_bridge_and_signed_project_approval(signer_binary: Path) -> None:
+class DirectPipeClient:
+    def __init__(self, env):
+        self.env = env
+
+    def request(self, method, path, headers=None):
+        result = subprocess.run(["node", "--input-type=module", "-e", """
+            import {apiRequest} from './jarvis-main/bridge/config.mjs';
+            const [method, path, headers] = process.argv.slice(1);
+            const response = await apiRequest(path, {method, headers: JSON.parse(headers),
+                signal: AbortSignal.timeout(1500)});
+            console.log(JSON.stringify([response.status, await response.text()]));
+        """, method, path, json.dumps(headers or {})], cwd=ROOT, env=self.env, timeout=5,
+            capture_output=True, text=True, encoding="utf-8")
+        if result.returncode:
+            if any(code in result.stderr for code in ("ENOENT", "ECONNREFUSED", "ECONNRESET", "EBUSY")):
+                raise httpx.ConnectError(result.stderr)
+            raise AssertionError(result.stderr)
+        status, body = json.loads(result.stdout)
+        return httpx.Response(status, text=body)
+
+    def get(self, path, headers=None):
+        return self.request("GET", path, headers)
+
+    def options(self, path):
+        return self.request("OPTIONS", path)
+
+
+def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> None:
     # macOS limits filesystem socket addresses to 104 bytes, including the terminator.
-    with tempfile.TemporaryDirectory(prefix="sai-ipc-", dir="/tmp") as temp:
+    with tempfile.TemporaryDirectory(prefix="sai-ipc-", dir=None if WINDOWS else "/tmp") as temp:
         root = Path(temp)
         project, data_dir = root / "project", root / "runtime"
         (project / ".systemai").mkdir(parents=True)
         data_dir.mkdir()
-        path = data_dir / "api.sock"
-        with socket.socket(socket.AF_UNIX) as stale:
-            stale.bind(str(path))
+        path = data_dir / ("api-pipe" if WINDOWS else "api.sock")
+        old_pipe = r"\\.\pipe\systemai-" + "a" * 32
+        if WINDOWS:
+            path.write_text(old_pipe)
+        else:
+            with socket.socket(socket.AF_UNIX) as stale:
+                stale.bind(str(path))
         with socket.socket() as api_port_reservation:
             api_port_reservation.bind(("127.0.0.1", 0))
             api_port = api_port_reservation.getsockname()[1]
@@ -164,21 +269,27 @@ def test_unix_api_bridge_and_signed_project_approval(signer_binary: Path) -> Non
             "name": "ipc", "start": [sys.executable, str(project / "fixture.py")], "expected_port": port,
             "health_url": f"http://127.0.0.1:{port}/health",
         }))
-        key = "systemai-ipc-fixture-" + "a" * 32
-        env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG") if name in os.environ}
-        env.update(PYTHONPATH=str(ROOT / "src"), SYSTEMAI_DATA_DIR=str(data_dir), SYSTEMAI_API_TRANSPORT="unix",
-                   SYSTEMAI_API_PORT=str(api_port), SYSTEMAI_API_TOKEN=key, SYSTEMAI_SIGNER_BINARY=str(signer_binary),
+        env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG", "SYSTEMROOT", "USERPROFILE",
+                                                  "TEMP", "TMP", "LOCALAPPDATA") if name in os.environ}
+        env.update(PYTHONPATH=str(ROOT / "src"), SYSTEMAI_DATA_DIR=str(data_dir), SYSTEMAI_API_TRANSPORT=TRANSPORT,
+                   SYSTEMAI_API_PORT=str(api_port), SYSTEMAI_SIGNER_BINARY=str(signer_binary),
                    SYSTEMAI_ALLOWED_ROOTS=str(root), SYSTEMAI_BRIDGE_PORT=str(bridge_port), SYSTEMAI_CHROME_CDP_URL="",
                    SYSTEMAI_MCP_CONFIG=str(root / "unused.json"))
-        headers = {"Authorization": "Bearer " + key}
         argv = [sys.executable, "-m", "systemai.api.run"]
         try:
             with service(argv, cwd=root, env=env, log=root / "api.log") as api:
-                with httpx.Client(transport=httpx.HTTPTransport(uds=str(path)), base_url="http://127.0.0.1",
-                                  timeout=5, trust_env=False) as direct:
+                from contextlib import nullcontext
+                direct_client = nullcontext(DirectPipeClient(env)) if WINDOWS else httpx.Client(
+                    transport=httpx.HTTPTransport(uds=str(path)), base_url="http://127.0.0.1", timeout=5, trust_env=False)
+                with direct_client as direct:
                     wait_for(direct, "/ready", api, status=401)
-                    assert stat.S_IMODE(data_dir.stat().st_mode) == 0o700
-                    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+                    key = (data_dir / "keys/local-api-token").read_text().strip()
+                    headers = {"Authorization": "Bearer " + key}
+                    if WINDOWS:
+                        assert path.read_text().strip() != old_pipe
+                    else:
+                        assert stat.S_IMODE(data_dir.stat().st_mode) == 0o700
+                        assert stat.S_IMODE(path.stat().st_mode) == 0o600
                     assert direct.get("/ready", headers=headers).status_code == 200
                     assert direct.get("/health").status_code == 401
                     assert direct.options("/tasks/developer-diagnosis").status_code == 401
@@ -187,7 +298,8 @@ def test_unix_api_bridge_and_signed_project_approval(signer_binary: Path) -> Non
                     duplicate = subprocess.run(argv, env=env, cwd=root, capture_output=True, text=True, timeout=10)
                     assert duplicate.returncode != 0 and "Another SystemAI runtime" in duplicate.stderr
                     assert direct.get("/ready", headers=headers).is_success
-                    with service(["node", str(ROOT / "jarvis-main/bridge/server.mjs")], cwd=root, env=env,
+                    with service(["node", str(ROOT / "jarvis-main/bridge/server.mjs")], cwd=root,
+                                 env={**env, "SYSTEMAI_API_TOKEN": key},
                                  log=root / "bridge.log") as bridge:
                         with httpx.Client(base_url=f"http://127.0.0.1:{bridge_port}", trust_env=False, timeout=30) as ui:
                             wait_for(ui, "/api/auth/check", bridge, status=401)
@@ -213,7 +325,8 @@ def test_unix_api_bridge_and_signed_project_approval(signer_binary: Path) -> Non
                             assert result.json()["state"] == "completed", result.text
                             assert httpx.get(f"http://127.0.0.1:{port}/health", timeout=5, trust_env=False).status_code == 200
                             assert direct.get("/health", headers=headers).json()["event_chain_valid"] is True
-            assert not path.exists()
+            if not WINDOWS:
+                assert not path.exists()
             assert not (data_dir / "keys" / "capability-ed25519.pem").exists()
         finally:
             if pid_file.exists():

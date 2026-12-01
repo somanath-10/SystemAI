@@ -134,7 +134,7 @@ pub fn verify(token: &str, key: &VerifyingKey) -> anyhow::Result<CapabilityClaim
     Ok(claims)
 }
 
-fn hex_sha256(data: &[u8]) -> String {
+pub(crate) fn hex_sha256(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
     digest.iter().map(|b| format!("{:02x}", b)).collect()
 }

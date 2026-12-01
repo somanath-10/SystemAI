@@ -1,4 +1,5 @@
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 
 use systemai_security_kernel::models::{ActionIntent, CapabilityDefinition};
 use systemai_security_kernel::policy::canonicalize;
@@ -6,10 +7,12 @@ use systemai_security_kernel::policy::canonicalize;
 mod signer;
 
 fn main() -> anyhow::Result<()> {
-    if std::env::args().skip(1).eq(["--signer"]) {
-        return signer::serve();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [mode, database, home] = args.as_slice() {
+        anyhow::ensure!(mode == "--authority", "unknown kernel arguments");
+        return signer::serve(PathBuf::from(database), PathBuf::from(home));
     }
-    anyhow::ensure!(std::env::args().len() == 1, "unknown kernel arguments");
+    anyhow::ensure!(args.is_empty(), "unknown kernel arguments");
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {

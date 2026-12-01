@@ -21,7 +21,7 @@ from systemai.monitoring import EventBus, ProcessMonitor
 from systemai.planner import DeveloperDiagnosisPlanner
 from systemai.security import ApprovalStore, CapabilitySigner, CapabilityVerifier, SecurityKernel
 from systemai.security.isolated_signer import IsolatedCapabilitySigner
-from systemai.security.local_access import RuntimeOwnership
+from systemai.security.local_access import RuntimeOwnership, protect_local_path
 from systemai.verification import PostconditionVerifier
 
 
@@ -37,15 +37,15 @@ def build_runtime(
 ) -> SystemAIRuntime:
     data_dir = Path(data_dir).expanduser().resolve(strict=False)
     data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    data_dir.chmod(0o700)
     settings = settings or Settings()
     ownership = RuntimeOwnership(data_dir)
     isolated = None
     try:
-        if settings.api_transport == "unix":
+        protect_local_path(data_dir, directory=True)
+        if settings.api_transport != "tcp":
             if settings.signer_binary is None:
-                raise ValueError("Unix IPC requires SYSTEMAI_SIGNER_BINARY")
-            isolated = IsolatedCapabilitySigner(settings.signer_binary)
+                raise ValueError("Production IPC requires SYSTEMAI_SIGNER_BINARY")
+            isolated = IsolatedCapabilitySigner(settings.signer_binary, data_dir / "systemai.sqlite3")
             signer = isolated
         else:
             signer = CapabilitySigner.load_or_create(data_dir / "keys" / "capability-ed25519.pem")
@@ -69,8 +69,6 @@ def _release_runtime(ownership: RuntimeOwnership, signer: IsolatedCapabilitySign
 def _build_runtime(*, data_dir: Path, autonomy_mode: str | None, desktop_client: DesktopToolClient | None,
                    settings: Settings, signer: CapabilitySigner | IsolatedCapabilitySigner) -> SystemAIRuntime:
     data_dir = Path(data_dir).expanduser().resolve(strict=False)
-    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    data_dir.chmod(0o700)
     store = EventStore(data_dir / "systemai.sqlite3")
     event_bus = EventBus()
 

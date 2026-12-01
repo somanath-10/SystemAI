@@ -1,3 +1,4 @@
+pub mod authority;
 pub mod models;
 pub mod policy;
 pub mod token;
