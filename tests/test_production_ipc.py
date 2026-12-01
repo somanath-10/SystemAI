@@ -262,7 +262,7 @@ def assert_windows_acl(data_dir, pipe):
 def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> None:
     # macOS limits filesystem socket addresses to 104 bytes, including the terminator.
     with tempfile.TemporaryDirectory(prefix="sai-ipc-", dir=None if WINDOWS else "/tmp") as temp:
-        root = Path(temp)
+        root = Path(temp).resolve() if WINDOWS else Path(temp)
         project, data_dir = root / "project", root / "runtime"
         (project / ".systemai").mkdir(parents=True)
         data_dir.mkdir()
@@ -365,7 +365,9 @@ def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> No
             if pid_file.exists():
                 try:
                     process = psutil.Process(int(pid_file.read_text()))
-                    if str(project / "fixture.py") in process.cmdline():
+                    if any(Path(argument).resolve() == (project / "fixture.py").resolve()
+                           for argument in process.cmdline()[1:]):
                         process.terminate()
+                        process.wait(timeout=5)
                 except psutil.NoSuchProcess:
                     pass
