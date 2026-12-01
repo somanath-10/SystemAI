@@ -44,8 +44,12 @@ class PipeListener:
                 try:
                     await self.loop._proactor.accept_pipe(pipe)
                     self.loop._make_duplex_pipe_transport(pipe, self.protocol_factory())
-                except (BrokenPipeError, ConnectionResetError):
+                except OSError as exc:
                     pipe.close()
+                    if getattr(exc, "winerror", None) not in {109, 232, 233} and not isinstance(
+                        exc, (BrokenPipeError, ConnectionResetError)
+                    ):
+                        raise
                 except BaseException:
                     pipe.close()
                     raise

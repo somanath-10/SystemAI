@@ -465,7 +465,7 @@ class SystemAIRuntime:
             expected_result=f"{capability} verified in {bundle_id}",
             verification=specs,
             resource_scope=[ResourceScope(kind="application", value=bundle_id)],
-            risk=RiskLevel.LOW,
+            risk=RiskLevel.OBSERVE if capability == "window.observe" else RiskLevel.LOW,
         )
         graph = TaskGraph.from_nodes(task_id, [TaskNode(
             node_id="desktop-action", title=capability.replace(".", " "), action=action,

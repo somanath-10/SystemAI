@@ -121,6 +121,10 @@ class PlaywrightExecutor(Executor):
             await self._ensure()
             assert self._page is not None
             page = self._page
+            if action.capability != "browser.navigate":
+                self.require_origin(page.url)
+                if action.target and action.target.url and page.url != action.target.url:
+                    raise ValueError("browser page changed since the action was authorized")
             out: dict[str, Any]
             if action.capability == "browser.navigate":
                 url = str(action.parameters.get("url") or (action.target.url if action.target else ""))
@@ -129,12 +133,8 @@ class PlaywrightExecutor(Executor):
                 self.require_origin(page.url)
                 out = {"url": page.url, "title": await page.title(), "status_code": response.status if response else None}
             elif action.capability == "browser.observe":
-                self.require_origin(page.url)
                 out = {"url": page.url, "title": await page.title()}
             else:
-                self.require_origin(page.url)
-                if action.target and action.target.url and page.url != action.target.url:
-                    raise ValueError("browser page changed since the action was authorized")
                 locator = self._locator(action)
                 if await locator.count() != 1:
                     raise ValueError("browser target must resolve to exactly one element")

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -134,6 +134,9 @@ def test_rust_policy_independently_binds_scope_risk_and_approval(tmp_path, signe
               allowed_browser_origins=("https://allowed.test",)), "scope-denied"),
             ({"capability": "window.observe", "target": ActionTarget(bundle_id="org.example.other")},
              replace(context, executor_id="computer", allowed_applications=("org.example.allowed",)), "scope-denied"),
+            ({"capability": "application.launch", "target": ActionTarget(bundle_id="org.example.allowed"),
+              "parameters": {"bundle_id": "org.example.other"}},
+             replace(context, executor_id="computer", allowed_applications=("org.example.allowed",)), "scope-denied"),
             ({"capability": "file.write"}, replace(context, autonomy_mode="observe"), "observe-only"),
         ):
             decision = authorize(read.model_copy(update=updates), bound_context)
@@ -234,6 +237,28 @@ class DirectPipeClient:
         return self.request("OPTIONS", path)
 
 
+def assert_windows_acl(data_dir, pipe):
+    import win32con
+    import win32file
+    import win32security
+
+    from systemai.security.windows_access import owner_dacl
+
+    sid, _ = owner_dacl()
+    info = win32security.DACL_SECURITY_INFORMATION
+    kind = win32security.SE_FILE_OBJECT
+    descriptors = [win32security.GetNamedSecurityInfo(str(path), kind, info)
+                   for path in (data_dir, data_dir / "keys/local-api-token", data_dir / "api-pipe")]
+    handle = win32file.CreateFile(pipe, win32con.READ_CONTROL, 0, None, win32con.OPEN_EXISTING, 0, None)
+    try:
+        descriptors.append(win32security.GetSecurityInfo(handle, kind, info))
+    finally:
+        handle.Close()
+    for descriptor in descriptors:
+        dacl = descriptor.GetSecurityDescriptorDacl()
+        assert dacl.GetAceCount() == 1 and dacl.GetAce(0)[2] == sid
+
+
 def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> None:
     # macOS limits filesystem socket addresses to 104 bytes, including the terminator.
     with tempfile.TemporaryDirectory(prefix="sai-ipc-", dir=None if WINDOWS else "/tmp") as temp:
@@ -272,13 +297,12 @@ def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> No
         env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "LANG", "SYSTEMROOT", "USERPROFILE",
                                                   "TEMP", "TMP", "LOCALAPPDATA") if name in os.environ}
         env.update(PYTHONPATH=str(ROOT / "src"), SYSTEMAI_DATA_DIR=str(data_dir), SYSTEMAI_API_TRANSPORT=TRANSPORT,
-                   SYSTEMAI_API_PORT=str(api_port), SYSTEMAI_SIGNER_BINARY=str(signer_binary),
+                   SYSTEMAI_API_PORT=str(api_port), SYSTEMAI_API_TOKEN="", SYSTEMAI_SIGNER_BINARY=str(signer_binary),
                    SYSTEMAI_ALLOWED_ROOTS=str(root), SYSTEMAI_BRIDGE_PORT=str(bridge_port), SYSTEMAI_CHROME_CDP_URL="",
                    SYSTEMAI_MCP_CONFIG=str(root / "unused.json"))
         argv = [sys.executable, "-m", "systemai.api.run"]
         try:
             with service(argv, cwd=root, env=env, log=root / "api.log") as api:
-                from contextlib import nullcontext
                 direct_client = nullcontext(DirectPipeClient(env)) if WINDOWS else httpx.Client(
                     transport=httpx.HTTPTransport(uds=str(path)), base_url="http://127.0.0.1", timeout=5, trust_env=False)
                 with direct_client as direct:
@@ -286,20 +310,22 @@ def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> No
                     key = (data_dir / "keys/local-api-token").read_text().strip()
                     headers = {"Authorization": "Bearer " + key}
                     if WINDOWS:
-                        assert path.read_text().strip() != old_pipe
+                        new_pipe = path.read_text().strip()
+                        assert new_pipe != old_pipe
+                        assert_windows_acl(data_dir, new_pipe)
                     else:
                         assert stat.S_IMODE(data_dir.stat().st_mode) == 0o700
                         assert stat.S_IMODE(path.stat().st_mode) == 0o600
                     assert direct.get("/ready", headers=headers).status_code == 200
                     assert direct.get("/health").status_code == 401
+                    assert direct.get("/ready", headers={"Authorization": "Bearer wrong"}).status_code == 401
                     assert direct.options("/tasks/developer-diagnosis").status_code == 401
                     with socket.socket() as no_tcp:
                         assert no_tcp.connect_ex(("127.0.0.1", api_port)) != 0
                     duplicate = subprocess.run(argv, env=env, cwd=root, capture_output=True, text=True, timeout=10)
                     assert duplicate.returncode != 0 and "Another SystemAI runtime" in duplicate.stderr
                     assert direct.get("/ready", headers=headers).is_success
-                    with service(["node", str(ROOT / "jarvis-main/bridge/server.mjs")], cwd=root,
-                                 env={**env, "SYSTEMAI_API_TOKEN": key},
+                    with service(["node", str(ROOT / "jarvis-main/bridge/server.mjs")], cwd=root, env=env,
                                  log=root / "bridge.log") as bridge:
                         with httpx.Client(base_url=f"http://127.0.0.1:{bridge_port}", trust_env=False, timeout=30) as ui:
                             wait_for(ui, "/api/auth/check", bridge, status=401)
@@ -325,7 +351,14 @@ def test_local_ipc_bridge_and_signed_project_approval(signer_binary: Path) -> No
                             assert result.json()["state"] == "completed", result.text
                             assert httpx.get(f"http://127.0.0.1:{port}/health", timeout=5, trust_env=False).status_code == 200
                             assert direct.get("/health", headers=headers).json()["event_chain_valid"] is True
-            if not WINDOWS:
+            if WINDOWS:
+                with service(argv, cwd=root, env=env, log=root / "api-restart.log") as restarted:
+                    direct = DirectPipeClient(env)
+                    wait_for(direct, "/ready", restarted, status=401)
+                    assert path.read_text().strip() != new_pipe
+                    assert direct.get("/ready", headers=headers).status_code == 200
+                    assert direct.get(f"/tasks/{task['task_id']}", headers=headers).json()["state"] == "completed"
+            else:
                 assert not path.exists()
             assert not (data_dir / "keys" / "capability-ed25519.pem").exists()
         finally:

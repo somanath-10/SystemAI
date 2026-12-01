@@ -60,6 +60,7 @@ struct Definition {
 struct Target {
     bundle_id: Option<String>,
     path: Option<PathBuf>,
+    process_id: Option<u64>,
     url: Option<String>,
 }
 
@@ -308,6 +309,24 @@ impl Authority {
             {
                 return None;
             }
+            // Resolve a bundle through the desktop adapter instead of trusting a caller-supplied PID.
+            if target?.process_id.is_some() || params.get("pid").is_some_and(truthy) {
+                return None;
+            }
+            if params
+                .get("bundle_id")
+                .filter(|value| truthy(value))
+                .is_some_and(|value| {
+                    !value
+                        .as_str()
+                        .is_some_and(|requested| bundle.eq_ignore_ascii_case(requested))
+                })
+                || action.resource_scope.iter().any(|scope| {
+                    scope.kind == "application" && !bundle.eq_ignore_ascii_case(&scope.value)
+                })
+            {
+                return None;
+            }
         }
         let parameters: &[&str] = match name.as_str() {
             "file.move" => &["destination"],
@@ -375,6 +394,9 @@ impl Authority {
             if target_url.or(parameter_url).is_none() {
                 return None;
             }
+            if browser && name != "browser.navigate" && target_url.is_none() {
+                return None;
+            }
             for url in target_url.into_iter().chain(parameter_url) {
                 let parsed = web_url(url)?;
                 if browser {
@@ -384,6 +406,11 @@ impl Authority {
                             .iter()
                             .filter_map(|origin| web_url(origin))
                             .any(|allowed| allowed.origin() == parsed.origin())
+                        || action.resource_scope.iter().any(|scope| {
+                            scope.kind == "browser_origin"
+                                && !web_url(&scope.value)
+                                    .is_some_and(|declared| declared.origin() == parsed.origin())
+                        })
                     {
                         return None;
                     }
