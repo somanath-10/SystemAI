@@ -76,7 +76,9 @@ async def external_usage(task_id: str, body: ExternalUsageRequest, request: Requ
             runtime.cost.reserve_external(record)
             runtime.cost.lease_external(record.call_id, body.worker_id)
             return {"call_id": record.call_id}
-        record = next((item for item in runtime.cost.records_for(cost_id) if item.call_id == body.call_id), None)
+        if body.call_id is None:
+            raise HTTPException(404, "connector reservation not found")
+        record = next(iter(runtime.cost.records_for(cost_id, call_id=body.call_id)), None)
         if not record or record.provider != body.provider or record.model != body.feature or record.metadata.get("worker_id") != body.worker_id:
             raise HTTPException(404, "connector reservation not found")
         if record.metadata.get("billing_state") != "reserved" or record.estimated_cost_usd != body.estimated_cost_usd:

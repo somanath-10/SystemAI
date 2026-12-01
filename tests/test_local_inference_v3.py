@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import base64
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -22,6 +23,7 @@ class OllamaFixture(BaseHTTPRequestHandler):
         if self.path != "/api/tags":
             self.send_error(404)
             return
+        self.server.tags_reads += 1
         self._json({"models": [{"name": "test-text:latest"}, {"name": "test-vision:latest"},
                                 {"name": "test-embed:latest", "digest": self.server.digest}]})
 
@@ -53,6 +55,7 @@ class OllamaFixture(BaseHTTPRequestHandler):
 def ollama_server():
     server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaFixture)
     server.digest = "sha256:original"
+    server.tags_reads = 0
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -114,6 +117,32 @@ def test_confidence_uses_independent_evidence() -> None:
     assert evidence_confidence(action, passed)["score"] == 0.95
     missing = VerificationResult(action_id=action.action_id, status=VerificationStatus.PASSED)
     assert evidence_confidence(action, missing)["score"] == 0.2
+
+
+def test_assistant_provider_preference_is_enforced_by_runtime(tmp_path: Path, ollama_server) -> None:
+    settings = Settings(_env_file=None, ollama_url=f"http://127.0.0.1:{ollama_server.server_port}",
+                        ollama_small_model="test-text:latest", enable_openai=True, OPENAI_API_KEY="fixture",
+                        openai_model="fixture", openai_input_usd_per_million=1, openai_output_usd_per_million=1,
+                        openai_pricing_verified_at=date.today(), openai_max_task_spend_usd=1, openai_max_task_calls=1)
+    client = TestClient(create_app(tmp_path / "data", settings=settings), base_url="http://127.0.0.1:8765")
+    task_id = client.post("/assistant/sessions").json()["task_id"]
+    route_path = f"/tasks/{task_id}/inference/route"
+    request = {"task_id": task_id, "purpose": "Assistant conversation", "cached_skill_available": True}
+
+    auto = client.post(route_path, json=request)
+    assert auto.json()["tier"] == "local_small"
+    assert auto.json()["external"] is False
+    assert ollama_server.tags_reads == 1
+
+    local = client.post(route_path, json={**request, "provider": "local", "modality": "vision"})
+    assert local.status_code == 409
+    assert ollama_server.tags_reads == 2
+
+    cloud = client.post(route_path, json={**request, "provider": "openai", "premium_api_available": True})
+    assert cloud.json()["tier"] == "standard_api"
+    assert cloud.json()["external"] is True
+    assert ollama_server.tags_reads == 2
+    assert client.get(f"/tasks/{task_id}/cost").json()["totals"]["external_calls"] == 0
 
 
 def test_semantic_memory_is_task_scoped_durable_and_model_specific(tmp_path: Path, ollama_server) -> None:

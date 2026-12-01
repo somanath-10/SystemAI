@@ -114,19 +114,23 @@ class CostController:
         with self._lock:
             return self._budgets.get(task_id, CostBudget())
 
-    def records_for(self, task_id: str) -> list[UsageRecord]:
+    def records_for(self, task_id: str, *, call_id: str | None = None) -> list[UsageRecord]:
         if self.store is not None:
             return [UsageRecord.model_validate({**record, "model": record["model"] or None,
                                                 "image_count": record["images"]})
-                    for record in self.store.model_calls_for(task_id)]
+                    for record in self.store.model_calls_for(task_id, call_id=call_id)]
         with self._lock:
-            return [record.model_copy(deep=True) for record in self._records if record.task_id == task_id]
+            return [record.model_copy(deep=True) for record in self._records
+                    if record.task_id == task_id and (call_id is None or record.call_id == call_id)]
 
     def totals_for(self, task_id: str) -> UsageTotals:
-        records = self.records_for(task_id)
+        return self.summarize(self.records_for(task_id))
+
+    @classmethod
+    def summarize(cls, records: list[UsageRecord]) -> UsageTotals:
         totals = UsageTotals()
         for record in records:
-            if record.kind in self.EXTERNAL_KINDS:
+            if record.kind in cls.EXTERNAL_KINDS:
                 totals.external_calls += 1
                 totals.external_cost_usd += record.estimated_cost_usd
                 totals.external_audio_seconds += record.audio_seconds

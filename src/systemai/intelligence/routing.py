@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -28,6 +29,7 @@ class Modality(str, Enum):
 class RoutingRequest(BaseModel):
     task_id: str
     purpose: str
+    provider: Literal["auto", "local", "openai"] = "auto"
     modality: Modality = Modality.TEXT
     complexity: float = Field(default=0.5, ge=0.0, le=1.0)
     risk: RiskLevel = RiskLevel.LOW
@@ -104,10 +106,14 @@ class LocalFirstModelRouter:
                     max_context_fraction=0.25,
                 )
 
-        if request.modality == Modality.TEXT and request.complexity <= 0.28 and request.local_small_available and not self._local_failed(request):
+        small_fits = request.complexity <= 0.28 or (
+            not request.local_llm_available and request.complexity < self.premium_complexity_threshold
+            and request.risk not in {RiskLevel.HIGH, RiskLevel.CRITICAL}
+        )
+        if request.modality == Modality.TEXT and small_fits and request.local_small_available and not self._local_failed(request):
             return RoutingDecision(
                 tier=InferenceTier.LOCAL_SMALL,
-                reason="routine classification/routing fits the small local model tier",
+                reason="the small local model fits this request",
                 external=False,
                 max_context_fraction=0.18,
             )
@@ -124,13 +130,15 @@ class LocalFirstModelRouter:
                     max_context_fraction=0.35,
                 )
 
-        external_ok, budget_reason = self.cost.can_use_external(
-            request.task_id,
-            estimated_cost_usd=request.estimated_external_cost_usd,
-            vision=request.external_vision or request.modality in {Modality.VISION, Modality.MULTIMODAL},
-            audio_seconds=request.external_audio_seconds,
-        )
-        if external_ok and request.external_available and (request.modality != Modality.AUDIO or request.specialist_api_available):
+        external_ok, budget_reason = False, "no configured provider"
+        if request.external_available and (request.modality != Modality.AUDIO or request.specialist_api_available):
+            external_ok, budget_reason = self.cost.can_use_external(
+                request.task_id,
+                estimated_cost_usd=request.estimated_external_cost_usd,
+                vision=request.external_vision or request.modality in {Modality.VISION, Modality.MULTIMODAL},
+                audio_seconds=request.external_audio_seconds,
+            )
+        if external_ok:
             if request.specialist_api_available and request.modality in {Modality.AUDIO, Modality.VISION}:
                 return RoutingDecision(
                     tier=InferenceTier.SPECIALIST_API,
@@ -175,7 +183,7 @@ class LocalFirstModelRouter:
                 reason=f"external escalation blocked: {budget_reason}; using local small model",
                 external=False,
             )
-        raise RuntimeError(f"no permitted inference tier available ({budget_reason if not external_ok else 'no configured provider'})")
+        raise RuntimeError(f"no permitted inference tier available ({budget_reason})")
 
     def _forced(self, request: RoutingRequest) -> RoutingDecision:
         tier = request.force_tier

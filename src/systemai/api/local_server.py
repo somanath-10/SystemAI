@@ -4,6 +4,7 @@ import base64
 import binascii
 import secrets
 from contextlib import asynccontextmanager
+from itertools import islice
 from pathlib import Path
 from typing import Literal
 
@@ -139,7 +140,7 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
             origin = request.headers.get("origin")
             if origin and origin not in local_ui_origins:
                 return JSONResponse({"detail": "untrusted browser origin"}, status_code=403)
-        if request.method != "OPTIONS" and request.url.path != "/health":
+        if request.method != "OPTIONS" and request.url.path not in {"/health", "/ready"}:
             supplied = request.headers.get("authorization", "")
             if not secrets.compare_digest(supplied.encode(), ("Bearer " + app.state.api_token).encode()):
                 return JSONResponse({"detail": "Local access key required"}, status_code=401,
@@ -162,9 +163,15 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
     async def auth_check() -> dict:
         return {"authenticated": True, "operation_timeout_ms": int(max(120, settings.openai_timeout_seconds, settings.ollama_timeout_seconds) * 2000 + 10_000)}
 
+    ready_status = {"status": "ok", "version": VERSION, "authentication_required": True}
+
+    @app.get("/ready")
+    async def ready() -> dict:
+        return ready_status
+
     @app.get("/health")
-    async def health() -> dict:
-        return {"status": "ok", "version": VERSION, "authentication_required": True, "event_chain_valid": runtime.store.verify_chain()}
+    def health() -> dict:
+        return {**ready_status, "event_chain_valid": runtime.store.verify_chain()}
 
     @app.get("/capabilities")
     async def capabilities() -> dict:
@@ -253,7 +260,7 @@ def create_app(data_dir: Path | None = None, *, desktop_client: DesktopToolClien
     async def task_history(limit: int = Query(default=100, ge=1, le=200)) -> dict:
         return {"items": [{"task_id": task.task_id, "objective": task.contract.objective,
                            "state": task.state.value, "parent_task_id": task.parent_task_id}
-                          for task in list(runtime.sessions.values())[-limit:][::-1]]}
+                          for task in islice(reversed(runtime.sessions.values()), limit)]}
 
     @app.get("/tasks/{task_id}")
     async def get_task(task_id: str) -> dict:

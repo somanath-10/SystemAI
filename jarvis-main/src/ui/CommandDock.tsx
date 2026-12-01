@@ -32,7 +32,7 @@ export function CommandDock({ onMessage }: { onMessage: (text: string) => Promis
         void onMessage(message).finally(() => setBusy(false)) }}>
         <header><h2 id="message-title">Message</h2><button type="button" onClick={() => chat.current?.close()} aria-label="Close message">×</button></header>
         <label>AI engine <select value={provider} onChange={(event) => { setProvider(event.target.value); setAssistantProvider(event.target.value) }}>
-          <option value="auto">Auto</option><option value="local">Local text</option><option value="openai">OpenAI tools</option>
+          <option value="auto">Auto (local first)</option><option value="local">Local text</option><option value="openai">OpenAI tools</option>
         </select></label>
         <textarea aria-label="Message" value={text} onChange={(event) => setText(event.target.value)} maxLength={16_000} autoFocus required />
         <button type="submit" disabled={busy || !text.trim()}>{busy ? 'Working…' : 'Send'}</button>

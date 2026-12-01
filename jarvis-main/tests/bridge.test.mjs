@@ -176,6 +176,7 @@ test('bridge streams a function loop and proxies STT/TTS only for connected sess
   let round = 0
   let connectorCalls = 0
   const modelInputs = []
+  const routes = []
   const usage = [], audit = []
   let sessions = 0, finishTask, finishAudit, browserInput, localPrompt, browserCalls = 0
   let holdSession = false, finishSession, statusReads = 0
@@ -206,7 +207,12 @@ test('bridge streams a function loop and proxies STT/TTS only for connected sess
       return res.end('{"event_id":"event-fixture"}')
     }
     if (req.url.endsWith('/assistant/external-usage')) { usage.push(JSON.parse(body)); return res.end('{"call_id":"model_0123456789abcdef"}') }
-    if (req.url.endsWith('/inference/route')) return res.end(JSON.stringify(JSON.parse(body).force_tier === 'local_small' ? { tier: 'local_small', external: false } : { tier: 'standard_api', external: true }))
+    if (req.url.endsWith('/inference/route')) {
+      const route = JSON.parse(body)
+      routes.push(route)
+      return res.end(JSON.stringify(route.provider === 'local'
+        ? { tier: 'local_small', external: false } : { tier: 'standard_api', external: true }))
+    }
     if (req.url.endsWith('/inference/generate')) { localPrompt = JSON.parse(body).prompt; return res.end('{"text":"Local answer."}') }
     if (req.url.startsWith('/tasks/browser?')) {
       browserCalls++
@@ -313,8 +319,12 @@ test('bridge streams a function loop and proxies STT/TTS only for connected sess
   await delay(550)
   assert.equal(frames.some((frame) => frame.delta === 'STALE'), false)
   assert.equal(child.exitCode, null)
+  const statusReadsBeforeLocal = statusReads
   socket.send(JSON.stringify({ type: 'ask', id: 'local', text: 'offline answer', provider: 'local' }))
   await until(() => frames.some((frame) => frame.type === 'done' && frame.ask === 'local'))
+  assert.equal(routes.at(-1).provider, 'local')
+  assert.equal(routes[0].provider, 'auto')
+  assert.equal(statusReads, statusReadsBeforeLocal)
   assert.match(localPrompt, /offline answer/)
   assert.match(localPrompt, /assistant: Ready\./)
   assert.equal(frames.find((frame) => frame.ask === 'local' && frame.type === 'text').delta, 'Local answer.')

@@ -21,6 +21,24 @@ def test_health_and_capabilities(tmp_path: Path) -> None:
     assert len(capabilities.json()["items"]) >= 30
 
 
+def test_readiness_avoids_audit_scan(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "data")
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    scans = []
+
+    def audit():
+        scans.append(True)
+        return False
+
+    monkeypatch.setattr(app.state.runtime.store, "verify_chain", audit)
+    ready = client.get("/ready")
+    assert ready.status_code == 200
+    assert ready.json() == {"status": "ok", "version": "1.0.0", "authentication_required": True}
+    assert scans == []
+    assert client.get("/health").json()["event_chain_valid"] is False
+    assert scans == [True]
+
+
 @pytest.mark.parametrize("origin", ["http://localhost:5802", "http://127.0.0.1:5802"])
 def test_api_allows_local_ui_preflight(tmp_path: Path, origin: str) -> None:
     client = TestClient(create_app(tmp_path / "data"), base_url="http://127.0.0.1:8765")

@@ -130,12 +130,12 @@ export function attachAgent(socket, { instructions, permitted, onSession }) {
         knownTasks.add(contextId)
       }
       await untilInterrupted(audit('AssistantTurnStarted', message.id), signal)
-      const status = await untilInterrupted(api('/inference/status').then((response) => response.json()), signal)
-      const externalProvider = message.provider === 'openai' || (message.provider !== 'local' && status.openai?.configured)
       const route = await untilInterrupted(api(`/tasks/${sessionId}/inference/route`, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ task_id: sessionId, purpose: 'Assistant conversation', complexity: 0.5,
-          force_tier: externalProvider ? 'standard_api' : message.provider === 'local' ? (status.models?.local_llm ? 'local_llm' : 'local_small') : undefined }) }).then((response) => response.json()), signal)
+          provider: message.provider || 'auto' }) }).then((response) => response.json()), signal)
       if (signal.aborted) return
+      if (message.provider === 'local' && route.external) throw new Error('Local inference is unavailable')
+      if (message.provider === 'openai' && !route.external) throw new Error('OpenAI tools are unavailable')
       if (!route.external) {
         if (!['local_llm', 'local_small'].includes(route.tier)) throw new Error('The selected tier cannot handle conversation')
         const context = history.flat().filter((item) => item.role).map((item) => {

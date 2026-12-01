@@ -22,6 +22,17 @@ def test_event_chain_and_action_journal(tmp_path: Path):
     assert len(store.list_events(limit=-1)) == 1
 
 
+@pytest.mark.parametrize("changed_payload", ['{"value":2}', '{"value":'])
+def test_event_chain_reports_historical_corruption(tmp_path: Path, changed_payload: str):
+    store = EventStore(tmp_path / "events.sqlite3")
+    first = store.append("Fixture", {"value": 1})
+    store.append("Fixture", {"value": 3})
+    assert store.verify_chain()
+    with store.connect() as c:
+        c.execute("UPDATE events SET payload_json=? WHERE sequence=?", (changed_payload, first["sequence"]))
+    assert store.verify_chain() is False
+
+
 def test_resource_leases_have_fencing_and_conflict(tmp_path: Path):
     store = EventStore(tmp_path / "events.sqlite3")
     mgr = ResourceLeaseManager(store)

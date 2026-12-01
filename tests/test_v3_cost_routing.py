@@ -65,3 +65,23 @@ def test_external_reservation_is_durable_and_shared(tmp_path: Path) -> None:
     second.reserve_external(UsageRecord(task_id="task", provider="openai", model="fixed",
                                         kind="standard_api", estimated_cost_usd=0.004))
     assert store.verify_chain()
+
+
+def test_usage_lookup_is_task_scoped_and_index_added_on_restart(tmp_path: Path) -> None:
+    path = tmp_path / "runtime.sqlite3"
+    store = EventStore(path)
+    cost = CostController(store)
+    own = UsageRecord(task_id="own", provider="local", kind="local_llm")
+    other = UsageRecord(task_id="other", provider="local", kind="local_llm")
+    cost.record(own)
+    cost.record(other)
+    with store.connect() as c:
+        c.execute("DROP INDEX idx_model_calls_task_created")
+
+    restored = EventStore(path)
+    persisted = CostController(restored)
+    assert persisted.records_for("own", call_id=own.call_id) == [own]
+    assert persisted.records_for("own", call_id=other.call_id) == []
+    with restored.connect() as c:
+        indexes = {row["name"] for row in c.execute("PRAGMA index_list(model_calls)")}
+    assert "idx_model_calls_task_created" in indexes

@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -133,6 +134,7 @@ class EventStore:
                     metadata_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_model_calls_task_created ON model_calls(task_id, created_at, call_id);
                 CREATE TABLE IF NOT EXISTS artifacts(
                     artifact_id TEXT PRIMARY KEY,
                     task_id TEXT,
@@ -251,26 +253,28 @@ class EventStore:
 
     def verify_chain(self) -> bool:
         prev_hash: str | None = None
-        with self.connect() as c:
-            rows = c.execute("SELECT * FROM events ORDER BY sequence ASC").fetchall()
-        for r in rows:
-            payload = json.loads(r["payload_json"])
-            material = _canonical(
-                {
-                    "event_id": r["event_id"],
-                    "event_type": r["event_type"],
-                    "task_id": r["task_id"],
-                    "node_id": r["node_id"],
-                    "action_id": r["action_id"],
-                    "payload": payload,
-                    "created_at": r["created_at"],
-                    "previous_hash": prev_hash,
-                }
-            )
-            expected = hashlib.sha256(material.encode()).hexdigest()
-            if r["previous_hash"] != prev_hash or r["event_hash"] != expected:
-                return False
-            prev_hash = r["event_hash"]
+        with closing(self.connect()) as c:
+            for row in c.execute("SELECT * FROM events ORDER BY sequence ASC"):
+                if row["previous_hash"] != prev_hash:
+                    return False
+                try:
+                    material = _canonical(
+                        {
+                            "event_id": row["event_id"],
+                            "event_type": row["event_type"],
+                            "task_id": row["task_id"],
+                            "node_id": row["node_id"],
+                            "action_id": row["action_id"],
+                            "payload": json.loads(row["payload_json"]),
+                            "created_at": row["created_at"],
+                            "previous_hash": prev_hash,
+                        }
+                    )
+                except (ValueError, TypeError, RecursionError):
+                    return False
+                if row["event_hash"] != hashlib.sha256(material.encode()).hexdigest():
+                    return False
+                prev_hash = row["event_hash"]
         return True
 
     def upsert_task(self, task_id: str, goal_id: str, objective: str, state: str, snapshot: dict[str, Any]) -> None:
@@ -385,9 +389,12 @@ class EventStore:
         active = set(active_calls)
         return any(row["call_id"] not in active or json.loads(row["metadata_json"])["billing_state"] == "overrun" for row in rows)
 
-    def model_calls_for(self, task_id: str) -> list[dict[str, Any]]:
+    def model_calls_for(self, task_id: str, *, call_id: str | None = None) -> list[dict[str, Any]]:
         with self.connect() as c:
-            rows = c.execute("SELECT * FROM model_calls WHERE task_id=? ORDER BY created_at,call_id", (task_id,)).fetchall()
+            if call_id is None:
+                rows = c.execute("SELECT * FROM model_calls WHERE task_id=? ORDER BY created_at,call_id", (task_id,)).fetchall()
+            else:
+                rows = c.execute("SELECT * FROM model_calls WHERE call_id=? AND task_id=?", (call_id, task_id)).fetchall()
         return [dict(row) | {"metadata": json.loads(row["metadata_json"])} for row in rows]
 
     def add_monitor_rule(self, event_type: str, process_name: str, cooldown_seconds: int) -> dict[str, Any]:

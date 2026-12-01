@@ -29,7 +29,7 @@ from systemai.cost import CostBudget, CostController
 from systemai.core.task_graph import TaskGraph, TaskNode
 from systemai.desktop import DesktopControlService
 from systemai.execution.browser import PlaywrightExecutor, file_sha256
-from systemai.intelligence import LocalFirstModelRouter, RoutingDecision, RoutingRequest
+from systemai.intelligence import InferenceTier, LocalFirstModelRouter, RoutingDecision, RoutingRequest
 from systemai.intelligence.confidence import evidence_confidence
 from systemai.intelligence.ollama import OllamaClient
 from systemai.intelligence.openai_responses import OpenAIResponsesClient
@@ -212,15 +212,24 @@ class SystemAIRuntime:
     async def route_inference(self, request: RoutingRequest) -> RoutingDecision:
         if request.task_id not in self.sessions:
             raise KeyError(request.task_id)
-        status = await self.local_model_status()
-        models = status["models"]
+        force_tier = InferenceTier.STANDARD_API if request.provider == "openai" else request.force_tier
+        models = {}
+        if self.local_models and force_tier not in {
+            InferenceTier.STANDARD_API, InferenceTier.SPECIALIST_API, InferenceTier.PREMIUM_API,
+        }:
+            models = (await self.local_models.status())["models"]
         available_request = request.model_copy(update={
             "task_id": self.cost_task_id(request.task_id),
+            "force_tier": force_tier,
+            "deterministic_available": False,
+            "cached_skill_available": False,
             "local_small_available": models.get("local_small", False),
             "local_llm_available": models.get("local_llm", False),
             "local_vlm_available": models.get("local_vlm", False),
-            "external_available": bool(self.openai and self.openai.configured and request.modality.value != "audio"),
+            "external_available": bool(request.provider != "local" and self.openai
+                                       and self.openai.configured and request.modality.value != "audio"),
             "specialist_api_available": False,
+            "premium_api_available": False,
         })
         decision = self.model_router.route(available_request)
         self.store.append(
@@ -234,11 +243,12 @@ class SystemAIRuntime:
         if task_id not in self.sessions:
             raise KeyError(task_id)
         cost_id = self.cost_task_id(task_id)
+        records = self.cost.records_for(cost_id)
         return {
             "cost_task_id": cost_id,
             "budget": self.cost.budget_for(cost_id).model_dump(mode="json"),
-            "totals": asdict(self.cost.totals_for(cost_id)),
-            "records": [record.model_dump(mode="json") for record in self.cost.records_for(cost_id)],
+            "totals": asdict(self.cost.summarize(records)),
+            "records": [record.model_dump(mode="json") for record in records],
         }
 
     def _validate_parent(self, task_id: str | None) -> None:

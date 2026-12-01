@@ -18,7 +18,7 @@ Each event stores:
 - previous hash;
 - current event hash.
 
-`EventStore.verify_chain()` detects history modification.
+`EventStore.verify_chain()` checks every stored link and hash in sequence with bounded memory. The explicit `/health` endpoint runs that scan outside the API event loop. Startup probes use `/ready`, which reports runtime readiness without traversing history.
 
 ## Action write-ahead journal
 

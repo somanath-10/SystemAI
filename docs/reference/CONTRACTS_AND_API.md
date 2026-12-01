@@ -119,9 +119,9 @@ Desktop/browser capabilities are registered. The V2 local task endpoints use the
 
 ## Local development HTTP API
 
-### `GET /health`
+### `GET /ready` and `GET /health`
 
-Returns first release version and event-chain integrity.
+`GET /ready` returns the version and local runtime status for startup probes. `GET /health` additionally scans the event chain and returns its integrity result. Use `/health` for an explicit integrity check.
 
 ### `GET /capabilities`
 
@@ -141,7 +141,7 @@ Mutation tasks can return `waiting_for_approval`; approve or deny the exact acti
 
 - `GET /monitor/status`: reports whether the opt-in process monitor is configured and running.
 - `GET /tasks/{task_id}/cost`: returns the task's cloud budget, durable usage records, and calculated totals.
-- `POST /tasks/{task_id}/inference/route`: accepts a `RoutingRequest` with the matching task ID and returns the least-cost permitted inference tier. It records a routing decision but never invokes a provider by itself.
+- `POST /tasks/{task_id}/inference/route` accepts a `RoutingRequest` with the matching task ID. Its optional `provider` is `auto`, `local`, or `openai`. Auto prefers a suitable local model and can fall back to OpenAI within budget. Local excludes cloud routing. OpenAI requests the configured standard API tier within budget. The runtime determines provider availability and records the decision without calling an inference provider.
 
 Set `SYSTEMAI_ENABLE_PROCESS_MONITOR=true` to record process start/exit events. The monitor stays off by default.
 

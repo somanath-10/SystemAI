@@ -25,14 +25,28 @@ test('startup only starts a new API after a refused connection', async () => {
     }
     for (const schema of [() => Response.json({ detail: 'Unauthorized' }, { status: 401 }), () => new Response('bad schema'),
       () => Response.json({ paths: {} })]) {
-      globalThis.fetch = async (url) => String(url).endsWith('/health')
+      globalThis.fetch = async (url) => String(url).endsWith('/ready')
         ? Response.json({ status: 'ok', authentication_required: true }) : schema()
       await assert.rejects(reuseLocalApi(), /incompatible or unhealthy/)
     }
-    globalThis.fetch = async (url) => String(url).endsWith('/health')
-      ? Response.json({ status: 'ok', authentication_required: true })
-      : Response.json({ paths: { '/assistant/sessions': {} } })
+    const checks = []
+    globalThis.fetch = async (url) => {
+      checks.push(new URL(url).pathname)
+      return String(url).endsWith('/ready') ? Response.json({ status: 'ok', authentication_required: true })
+        : Response.json({ paths: { '/assistant/sessions': {} } })
+    }
     assert.equal(await reuseLocalApi(), true)
+    assert.deepEqual(checks, ['/ready', '/openapi.json'])
+    checks.length = 0
+    globalThis.fetch = async (url) => {
+      const path = new URL(url).pathname
+      checks.push(path)
+      if (path === '/ready') return Response.json({}, { status: 401 })
+      if (path === '/health') return Response.json({ status: 'ok', authentication_required: true })
+      return Response.json({ paths: { '/assistant/sessions': {} } })
+    }
+    assert.equal(await reuseLocalApi(), true)
+    assert.deepEqual(checks, ['/ready', '/health', '/openapi.json'])
   } finally { globalThis.fetch = transport }
 })
 
